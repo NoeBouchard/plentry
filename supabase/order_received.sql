@@ -157,8 +157,8 @@ as $fn$
 declare
   v_at timestamptz;
 begin
-  if not coalesce(public.is_admin_aal2(), false) then
-    raise exception 'admin only' using errcode = '42501';
+  if not coalesce(public.is_admin_owner_aal2(), false) then
+    raise exception 'admin owner only' using errcode = '42501';
   end if;
   perform set_config('plentry.receipt_write', '1', true);
   update public.orders

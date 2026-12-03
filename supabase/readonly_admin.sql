@@ -2,7 +2,7 @@
 -- SAFE TO RE-RUN. Idempotent. One transaction.
 --
 -- APPLY ORDER:
---   1. Run THIS file (adds role column, creates is_admin_owner_aal2(), switches policies).
+--   1. Run THIS file (adds role column, creates is_admin_owner_aal2(), switches policies, redefines admin_mark_received).
 --   2. Confirm founder row: select email, role from public.admins;  — founder is 'owner'.
 --   3. Confirm policies: select schemaname, tablename, policyname, cmd, roles, qual, with_check
 --                        from pg_policies where tablename in ('orders','meals','ingredient_prices','order_messages','admins')
@@ -11,7 +11,9 @@
 --      INSERT on order_messages with author_role='ops') use is_admin_owner_aal2().
 --      READ policies (SELECT on orders, SELECT on meals via admin read meals) use is_admin_aal2().
 --   4. Deploy static site (index.html learns role and hides write controls for viewer).
---   5. Deploy edge functions that check admin writes (pay capture/reconcile, etc.).
+--   5. Hand-deploy order-email edge function (verify_jwt=false): test email path now checks is_admin_owner_aal2 RPC.
+--      MUST deploy AFTER step 1 (the RPC must exist first).
+--   6. pay and other edge functions unchanged (founder-email-only, no role column dependency).
 --
 -- ADDING A VIEWER ADMIN (AFTER the account exists and has enrolled 2-step):
 --   insert into public.admins (user_id, email, role)
@@ -143,6 +145,37 @@ end $$;
 -- Authenticated users can SELECT their own row or any row if they are admin + aal2.
 -- No change from admin_roles.sql (viewer admins can read the table, but cannot write).
 -- The existing "admins read admins" policy already uses is_admin_aal2() for the SELECT grant.
+
+-- ========== ORDER RECEIVED: admin_mark_received ==========
+-- Redefine admin_mark_received() from order_received.sql to use is_admin_owner_aal2().
+-- This is a WRITE operation (sets received_confirmed_at). Viewers must not call it.
+create or replace function public.admin_mark_received(p_order_id bigint)
+returns void
+language plpgsql security definer set search_path = public, pg_temp
+as $fn$
+declare
+  v_at timestamptz;
+begin
+  if not coalesce(public.is_admin_owner_aal2(), false) then
+    raise exception 'admin owner only' using errcode = '42501';
+  end if;
+  perform set_config('plentry.receipt_write', '1', true);
+  update public.orders
+    set received_confirmed_at = now(),
+        received_confirmed_by = 'ops'
+    where id = p_order_id
+      and status = 'delivered'
+      and received_confirmed_at is null
+    returning received_confirmed_at into v_at;
+  if not found then
+    raise exception 'order cannot be marked received';
+  end if;
+  perform set_config('plentry.receipt_write', '', true);
+end
+$fn$;
+
+revoke all on function public.admin_mark_received(bigint) from public, anon, authenticated;
+grant execute on function public.admin_mark_received(bigint) to authenticated;
 
 commit;
 
