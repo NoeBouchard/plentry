@@ -56,7 +56,7 @@ describe("I-A15 no address in what the repo serves", () => {
     "supabase/admin_policies.sql",
     "supabase/admin_roles.sql",
     "supabase/meals_tags.sql",
-    "supabase/readonly_admin.sql", // Documents e2e account email (hphy3mzv@mail.grokbot.com) - not a secret
+    "supabase/readonly_admin.sql", // Documents e2e account email (e2eadmin@getplentry.com) - not a secret
   ]);
 
   it("I-A15 no other tracked file names a personal mailbox", () => {

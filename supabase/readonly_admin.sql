@@ -17,10 +17,10 @@
 --
 -- ADDING A VIEWER ADMIN (AFTER the account exists and has enrolled 2-step):
 --   insert into public.admins (user_id, email, role)
---   select id, email, 'viewer' from auth.users where email='hphy3mzv@mail.grokbot.com';
+--   select id, email, 'viewer' from auth.users where email='e2eadmin@getplentry.com';
 --
 -- REVERT (remove the viewer admin):
---   delete from public.admins where email='hphy3mzv@mail.grokbot.com';
+--   delete from public.admins where email='e2eadmin@getplentry.com';
 --
 -- FULL ROLE REMOVAL (if the viewer role is ever abandoned entirely):
 --   The old write policies must be recreated by hand on is_admin_aal2() (not is_admin_owner_aal2()).
