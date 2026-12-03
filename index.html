@@ -3409,6 +3409,7 @@ async function adminSendTestEmail(){
 }
 // Capture the EXACT store total against the Stripe hold (never more than held).
 async function adminCapture(id){
+  if(!sb||!isAdminOwner())return;
   const inp=document.getElementById("cap-"+id);
   const btn=document.getElementById("cap-btn-"+id);
   const prev=document.getElementById("cap-prev-"+id);

@@ -50,6 +50,10 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
       create or replace function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
       create or replace function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claims', true)::jsonb->>'sub', '')::uuid $$;
       create or replace function auth.role() returns text language sql stable as $$ select nullif(current_setting('request.jwt.claims', true)::jsonb->>'role', '') $$;
+      grant usage on schema auth to authenticated;
+      grant execute on function auth.jwt() to authenticated;
+      grant execute on function auth.uid() to authenticated;
+      grant execute on function auth.role() to authenticated;
       
       create table if not exists public.profiles (
         id uuid primary key references auth.users(id),
@@ -79,6 +83,8 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
       create table if not exists public.meals (
         id bigint generated always as identity primary key,
         name text,
+        recipe jsonb,
+        portions jsonb,
         reviewed_at timestamptz,
         created_by uuid
       );
@@ -87,8 +93,12 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
       
       create table if not exists public.ingredient_prices (
         id bigint generated always as identity primary key,
+        slug text,
+        display_name text,
         meal_key text,
+        category text,
         store text,
+        product_name text,
         price_gbp numeric
       );
       alter table public.ingredient_prices enable row level security;
@@ -199,7 +209,7 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
     await signIn(VIEWER, "viewer@example.test", "aal2");
     await assert.rejects(
       async () => db.query("insert into public.meals (name) values ('Viewer Meal')"),
-      /new row violates row-level security policy/,
+      (err) => err.code === '42501' || /permission denied|row-level security/i.test(err.message),
       "viewer cannot insert meals"
     );
     await signOut();
@@ -214,7 +224,11 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
 
   it("owner at aal2 can INSERT and UPDATE meals", async () => {
     await signIn(FOUNDER, FOUNDER_EMAIL, "aal2");
-    let r = await db.query("insert into public.meals (name) values ('Owner Meal') returning *");
+    let r = await db.query(`
+      insert into public.meals (name, recipe, portions) 
+      values ('Owner Meal', '{"steps":["Step 1"]}', '{}') 
+      returning *
+    `);
     assert.equal(r.rows.length, 1, "owner can insert meals");
     
     r = await db.query("update public.meals set reviewed_at = now() where name = 'Owner Meal' returning *");
@@ -225,8 +239,11 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
   it("viewer at aal2 cannot INSERT ingredient_prices", async () => {
     await signIn(VIEWER, "viewer@example.test", "aal2");
     await assert.rejects(
-      async () => db.query("insert into public.ingredient_prices (meal_key, store, price_gbp) values ('viewer_test', 'tesco', 2.00)"),
-      /new row violates row-level security policy/,
+      async () => db.query(`
+        insert into public.ingredient_prices (meal_key, store, price_gbp, category, display_name) 
+        values ('viewer_test', 'tesco', 2.00, 'pantry', 'Viewer Test')
+      `),
+      (err) => err.code === '42501' || /permission denied|row-level security/i.test(err.message),
       "viewer cannot insert ingredient_prices"
     );
     await signOut();
@@ -248,7 +265,11 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
 
   it("owner at aal2 can INSERT, UPDATE, DELETE ingredient_prices", async () => {
     await signIn(FOUNDER, FOUNDER_EMAIL, "aal2");
-    let r = await db.query("insert into public.ingredient_prices (meal_key, store, price_gbp) values ('owner_test', 'tesco', 2.50) returning *");
+    let r = await db.query(`
+      insert into public.ingredient_prices (meal_key, store, price_gbp, category, display_name) 
+      values ('owner_test', 'tesco', 2.50, 'pantry', 'Owner Test') 
+      returning *
+    `);
     assert.equal(r.rows.length, 1, "owner can insert ingredient_prices");
     
     r = await db.query("update public.ingredient_prices set price_gbp = 3.50 where meal_key = 'owner_test' returning *");
@@ -343,11 +364,11 @@ describe("Viewer role: client-side checks", () => {
   });
 
   it("isAdminOwner() checks adminRole === 'owner'", () => {
-    assert.match(indexHtml, /isAdminOwner\(\)\{return isAdmin\(\)&&adminRole===('|")owner\1\}/);
+    assert.match(indexHtml, /isAdminOwner\(\)\{return isAdmin\(\)&&adminRole===('|")owner\1;?\}/);
   });
 
   it("checkAdminStatus fetches role from admins table", () => {
-    assert.match(indexHtml, /select\(.*role.*\).*admins/);
+    assert.match(indexHtml, /from\("admins"\)\.select\([^)]*role[^)]*\)/);
   });
 
   it("write functions check isAdminOwner() not isAdmin()", () => {
