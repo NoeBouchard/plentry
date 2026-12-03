@@ -285,7 +285,7 @@ describe("I-O19 order receipt (PGlite)", () => {
     await db.exec("set role authenticated");
     const at = await db.query(`select public.confirm_order_received(${rpcId}) as at`);
     assert.ok(at.rows[0].at);
-    await assert.rejects(() => db.query(`select public.admin_mark_received(${opsId})`), /admin only/);
+    await assert.rejects(() => db.query(`select public.admin_mark_received(${opsId})`), /admin owner only/);
     await db.exec("reset role");
     await db.exec("select set_config('plentry.test_admin', '1', false)");
     await db.exec("set role authenticated");
