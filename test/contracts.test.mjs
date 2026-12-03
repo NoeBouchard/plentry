@@ -671,8 +671,14 @@ describe("source contracts", () => {
     assert.match(sql, /select public\.is_admin\(\)\s+and \(auth\.jwt\(\)->>'aal'\) = 'aal2'/);
     assert.match(sql, /grant execute on function public\.is_admin_aal2\(\) to authenticated/);
     assert.match(sql, /revoke all on function public\.is_admin_aal2\(\) from public, anon, authenticated/);
-    for (const pol of ["admin select all orders", "admin update all orders", "admin update meals review", "admin insert meals"]) {
-      assert.match(sql, new RegExp(`create policy "${pol}"[\\s\\S]*?is_admin_aal2\\(\\)`), pol);
+    // Owner role function for write operations
+    assert.match(sql, /create or replace function public\.is_admin_owner_aal2\(\) returns boolean/);
+    assert.match(sql, /where user_id = auth\.uid\(\) and role = 'owner'/);
+    // Read policies use is_admin_aal2() (any admin + aal2)
+    assert.match(sql, new RegExp(`create policy "admin select all orders"[\\s\\S]*?is_admin_aal2\\(\\)`));
+    // Write policies use is_admin_owner_aal2() (owner + aal2)
+    for (const pol of ["admin update all orders", "admin update meals review", "admin insert meals"]) {
+      assert.match(sql, new RegExp(`create policy "${pol}"[\\s\\S]*?is_admin_owner_aal2\\(\\)`), pol);
     }
     assert.match(sql, /drop policy if exists "admins insert admins" on public\.admins/);
     assert.doesNotMatch(sql, /create policy "admins insert admins"/);
@@ -696,7 +702,8 @@ describe("source contracts", () => {
     assert.match(sql, /create policy "admin insert ingredient_prices"/);
     assert.match(sql, /create policy "admin update ingredient_prices"/);
     assert.match(sql, /create policy "admin delete ingredient_prices"/);
-    assert.match(sql, /for insert to authenticated\s+with check \(public\.is_admin_aal2\(\)\)/);
+    // Write operations (INSERT/UPDATE/DELETE) use is_admin_owner_aal2()
+    assert.match(sql, /for insert to authenticated\s+with check \(public\.is_admin_owner_aal2\(\)\)/);
     // Required fields and invariant checks live in the database, not only the client.
     assert.match(sql, /create or replace function public\.validate_meal_write\(\)/);
     const mealFn = sql.slice(sql.indexOf("function public.validate_meal_write"), sql.indexOf("function public.validate_ingredient_price"));
