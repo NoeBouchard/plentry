@@ -30,6 +30,20 @@ create table if not exists public.admins (
   unique (user_id)
 );
 
+-- Add role column for viewer role support (readonly_admin.sql). Safe to re-run.
+-- Default 'owner' so existing rows (the founder) stay owner with identical behaviour.
+do $$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'admins' and column_name = 'role'
+  ) then
+    alter table public.admins add column role text not null default 'owner'
+      check (role in ('owner', 'viewer'));
+    comment on column public.admins.role is 'owner: full write access; viewer: can read Ops/Meals/Ingredients/Inbox but cannot write.';
+  end if;
+end $$;
+
 alter table public.admins enable row level security;
 
 -- Membership without aal, so the client can learn "this user is an admin" before
@@ -45,7 +59,7 @@ as $$
       )
 $$;
 
--- Writes and other customers' rows: admin membership AND aal2.
+-- READ policies and admin_read_meals() use is_admin_aal2() (any admin + aal2).
 create or replace function public.is_admin_aal2() returns boolean
 language sql stable security definer set search_path = public
 as $$
@@ -58,11 +72,33 @@ revoke all on function public.is_admin_aal2() from public, anon, authenticated;
 grant execute on function public.is_admin() to authenticated;
 grant execute on function public.is_admin_aal2() to authenticated;
 
+-- WRITE policies and mutating functions use is_admin_owner_aal2() (owner role + aal2).
+-- Added for viewer role support (readonly_admin.sql). Re-running this file is now safe.
+create or replace function public.is_admin_owner_aal2() returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select (
+    exists (
+      select 1 from public.admins
+      where user_id = auth.uid() and role = 'owner'
+    )
+    or (
+      not exists (select 1 from public.admins)
+      and (auth.jwt()->>'email') = 'noyouchka.bouchard@gmail.com'
+    )
+  )
+  and (auth.jwt()->>'aal') = 'aal2'
+$$;
+
+revoke all on function public.is_admin_owner_aal2() from public, anon, authenticated;
+grant execute on function public.is_admin_owner_aal2() to authenticated;
+
 -- Founder row. The insert is as the migration role, not through RLS.
-insert into public.admins (user_id, email)
-select id, email from auth.users
+-- Explicitly set role='owner' (redundant with the default, but clear).
+insert into public.admins (user_id, email, role)
+select id, email, 'owner' from auth.users
 where email = 'noyouchka.bouchard@gmail.com'
-on conflict (user_id) do nothing;
+on conflict (user_id) do update set role='owner';
 
 -- to authenticated: anon never evaluates is_admin_aal2().
 drop policy if exists "admins read admins" on public.admins;
@@ -86,19 +122,19 @@ create policy "admin select all orders" on public.orders
 drop policy if exists "admin update all orders" on public.orders;
 create policy "admin update all orders" on public.orders
   for update to authenticated
-  using (public.is_admin_aal2());
+  using (public.is_admin_owner_aal2());
 
 drop policy if exists "admin update meals review" on public.meals;
 create policy "admin update meals review" on public.meals
   for update to authenticated
-  using (public.is_admin_aal2())
-  with check (public.is_admin_aal2());
+  using (public.is_admin_owner_aal2())
+  with check (public.is_admin_owner_aal2());
 
 drop policy if exists "insert meals" on public.meals;
 drop policy if exists "admin insert meals" on public.meals;
 create policy "admin insert meals" on public.meals
   for insert to authenticated
-  with check (public.is_admin_aal2());
+  with check (public.is_admin_owner_aal2());
 
 -- Unpublish only. Prod has "admin delete meals" (is_founder_aal2() from
 -- admin_mfa.sql). A deleted dinner is still named on a customer's current week;
@@ -118,18 +154,18 @@ create policy "admin read meals" on public.meals
 drop policy if exists "admin insert ingredient_prices" on public.ingredient_prices;
 create policy "admin insert ingredient_prices" on public.ingredient_prices
   for insert to authenticated
-  with check (public.is_admin_aal2());
+  with check (public.is_admin_owner_aal2());
 
 drop policy if exists "admin update ingredient_prices" on public.ingredient_prices;
 create policy "admin update ingredient_prices" on public.ingredient_prices
   for update to authenticated
-  using (public.is_admin_aal2())
-  with check (public.is_admin_aal2());
+  using (public.is_admin_owner_aal2())
+  with check (public.is_admin_owner_aal2());
 
 drop policy if exists "admin delete ingredient_prices" on public.ingredient_prices;
 create policy "admin delete ingredient_prices" on public.ingredient_prices
   for delete to authenticated
-  using (public.is_admin_aal2());
+  using (public.is_admin_owner_aal2());
 
 -- Per-shop pack, so the next basketFor can read this instead of one catalog pack.
 -- servings.sql adds the same columns; both files are safe to re-run.
@@ -143,7 +179,7 @@ begin
     execute 'drop policy if exists "admin select order messages" on public.order_messages';
     execute 'create policy "admin select order messages" on public.order_messages for select to authenticated using (public.is_admin_aal2())';
     execute 'drop policy if exists "admin insert order messages" on public.order_messages';
-    execute 'create policy "admin insert order messages" on public.order_messages for insert to authenticated with check (public.is_admin_aal2() and author_role = ''ops'')';
+    execute 'create policy "admin insert order messages" on public.order_messages for insert to authenticated with check (public.is_admin_owner_aal2() and author_role = ''ops'')';
   end if;
 end $$;
 

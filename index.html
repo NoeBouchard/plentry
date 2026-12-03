@@ -483,7 +483,7 @@
           <p class="sub" style="margin:6px 0 0">Add a dinner, check ingredients and the method, tag it, then verify — it is live on the customer menu from Postgres, no extra deploy.</p>
         </div>
       </div>
-      <button class="btn" style="width:100%;margin-top:12px" type="button" onclick="openMealEditor(null)">+ Add meal</button>
+      <button class="btn" style="width:100%;margin-top:12px" type="button" onclick="openMealEditor(null)" id="meals-add-btn">+ Add meal</button>
     </div>
     <div class="card">
       <h2>New meal</h2>
@@ -516,7 +516,7 @@
       </div>
       <div class="field"><label>Pack unit</label><select id="ing-add-unit"><option value="">— none —</option><option>g</option><option>ml</option><option>pc</option><option>clove</option><option>tbsp</option><option>tsp</option></select></div>
       <div class="err" id="ing-add-err"></div>
-      <button class="btn" style="width:100%;margin-top:8px" type="button" onclick="saveNewIngredient()">Add ingredient</button>
+      <button class="btn" style="width:100%;margin-top:8px" type="button" onclick="saveNewIngredient()" id="ing-add-btn">Add ingredient</button>
     </div>
     <div class="card">
       <h2>By category</h2>
@@ -2498,22 +2498,44 @@ async function enterApp(){
 // isAdmin() is false while a 2-step code is pending (S-06 / I-A10).
 // public.admins is the list, and only the server answers who is on it.
 let adminStatus=false; // cached after login
+let adminRole=null; // 'owner' | 'viewer' | null
 async function checkAdminStatus(){
-  if(!sb||!S.user){adminStatus=false;return false;}
+  if(!sb||!S.user){adminStatus=false;adminRole=null;return false;}
+  let rpcAnswered=false;
   try{
     if(sb.rpc){
       const rpc=await sb.rpc("is_admin");
-      if(rpc&&!rpc.error&&(rpc.data===true||rpc.data===false)){adminStatus=rpc.data===true;return adminStatus;}
+      if(rpc&&!rpc.error&&(rpc.data===true||rpc.data===false)){
+        adminStatus=rpc.data===true;
+        rpcAnswered=true;
+      }
     }
   }catch(e){}
   // is_admin() gave no answer. RLS lets a member read their own row; anything else is not admin.
-  try{
-    const {data,error}=await sb.from("admins").select("user_id").eq("user_id",S.user.id).maybeSingle();
-    adminStatus=!error&&!!data;
-  }catch(e){adminStatus=false;}
+  if(!rpcAnswered){
+    try{
+      const {data,error}=await sb.from("admins").select("user_id,role").eq("user_id",S.user.id).maybeSingle();
+      adminStatus=!error&&!!data;
+      adminRole=adminStatus&&data&&data.role?String(data.role):null;
+      // Fallback during rollout: if role column missing or data.role undefined, treat as owner for UI.
+      if(adminStatus&&!adminRole){adminRole='owner';}
+    }catch(e){adminStatus=false;adminRole=null;}
+  }else if(adminStatus){
+    // is_admin() said true; fetch the role.
+    try{
+      const {data,error}=await sb.from("admins").select("role").eq("user_id",S.user.id).maybeSingle();
+      adminRole=!error&&data&&data.role?String(data.role):null;
+      // Fallback during rollout: if role column missing or undefined, treat as owner for UI.
+      if(!adminRole){adminRole='owner';}
+    }catch(e){
+      // Any error fetching role: treat as owner for UI (rollout safety). RLS enforces the real check.
+      adminRole='owner';
+    }
+  }
   return adminStatus;
 }
 function isAdmin(){return !!(S.user&&adminStatus)&&!mfaPending();}
+function isAdminOwner(){return isAdmin()&&adminRole==='owner';}
 function adminListText(o){
   const items=(o.items&&o.items.basket)||[];
   const d=orderDelivery(o);
@@ -2553,13 +2575,17 @@ function adminPayPanel(o){
   const held=Number(o.amount_held||0);
   const cap=Number(o.amount_captured||0);
   const storeInfo=STORES.find(x=>x.name===o.store);
+  const owner=isAdminOwner();
   if(pay==="unpaid"||pay==="canceled")return `<span class="sub">Waiting for the customer to pay — do not shop yet.</span>`;
-  if(pay==="authorized")return `<div class="hint">Hold £${held.toFixed(2)} is on their card — not taken yet. Type the till total after you shop at ${esc(o.store)}, or <b>1.00</b> to charge £1.05 as a money test. We'll add 5%, take that, and drop the rest of the hold.</div>
+  if(pay==="authorized"){
+    if(!owner)return `<div class="hint">Hold £${held.toFixed(2)} is on their card — not taken yet.</div>`;
+    return `<div class="hint">Hold £${held.toFixed(2)} is on their card — not taken yet. Type the till total after you shop at ${esc(o.store)}, or <b>1.00</b> to charge £1.05 as a money test. We'll add 5%, take that, and drop the rest of the hold.</div>
     <div class="row" style="flex-wrap:wrap;margin-top:6px">
       <input id="cap-${o.id}" type="number" step="0.01" min="0.3" inputmode="decimal" placeholder="store £" oninput="adminCapPreview(${o.id})" style="width:110px;padding:8px;border-radius:10px;border:1.5px solid var(--line);background:var(--card2);color:var(--text)">
       <button class="btn sm" id="cap-btn-${o.id}" onclick="adminCapture(${o.id})">Charge customer</button>
     </div>
     <p class="sub" id="cap-prev-${o.id}" style="margin:6px 0 0">Enter the supermarket till total — we'll add 5%.</p>`;
+  }
   if(pay==="captured")return `<div class="alert ok"><b>Money received — £${cap.toFixed(2)} is in Stripe.</b><br>The customer was charged that amount (store total + 5%) and the leftover hold is gone. Next: book <b>${esc(o.store)}</b> to <b>their</b> phone and address for the promised window below.
     ${storeInfo?`<div class="row" style="margin-top:8px"><a class="btn sm" style="text-decoration:none" target="_blank" rel="noopener" href="${storeInfo.home}">Open ${esc(o.store)} ↗</a></div>`:""}</div>`;
   return "";
@@ -2590,7 +2616,7 @@ function adminSlotPanel(o){
     <p class="sub" style="margin:4px 0 0">${slot?`Customer sees “${esc(o.store)} delivers ${esc(slot)}”.`:`Legacy order — no promised window. Customer currently sees “Expected by ${eta?esc(fmtDay(eta)):"—"}”. Type the ${esc(o.store)} window; saving marks Ordered.`}</p>`;
 }
 async function adminConfirmSlot(id){
-  if(!sb||!isAdmin())return;
+  if(!sb||!isAdminOwner())return;
   const o=window.__adminOrders&&window.__adminOrders[id];
   const label=promisedSlotLabel(o);
   if(!label)return alert("This order has no promised window.");
@@ -2605,7 +2631,7 @@ async function adminConfirmSlot(id){
   renderAdmin();
 }
 async function adminSaveSlot(id){
-  if(!sb||!isAdmin())return;
+  if(!sb||!isAdminOwner())return;
   const inp=document.getElementById("slot-"+id);
   const slot=normSlot(inp&&inp.value);
   const o=window.__adminOrders&&window.__adminOrders[id];
@@ -2692,9 +2718,9 @@ function mealCardOpsHtml(m,fresh,slot){
       <div class="tag-row">${mealTags(m).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}</div>
       ${fresh?recBlock:""}
       <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
-        ${fresh?`<button type="button" class="btn sm" onclick="event.stopPropagation();adminVerifyMeal(${id})">Verify &amp; publish</button>`:""}
+        ${fresh&&isAdminOwner()?`<button type="button" class="btn sm" onclick="event.stopPropagation();adminVerifyMeal(${id})">Verify &amp; publish</button>`:""}
         ${fresh?"":`<button type="button" class="btn ghost sm" id="me-det-btn-${key}" onclick="toggleMealDetails('${key}',event)">Ingredients &amp; method</button>`}
-        <button type="button" class="btn ghost sm" onclick="event.stopPropagation();openMealEditor(${id})">Edit</button>
+        ${isAdminOwner()?`<button type="button" class="btn ghost sm" onclick="event.stopPropagation();openMealEditor(${id})">Edit</button>`:""}
       </div>
       ${fresh?"":`<div class="me-det" id="me-det-${key}" hidden>${recBlock}</div>`}
     </div>`;
@@ -2807,6 +2833,8 @@ async function showMealsScreen(){
   }
   await loadAdminMeals();
   renderMeals();
+  const addBtn=document.getElementById("meals-add-btn");
+  if(addBtn)addBtn.style.display=isAdminOwner()?"":"none";
 }
 
 // ---------- ADMIN INGREDIENTS ----------
@@ -2920,10 +2948,10 @@ function ingredientCardHtml(g){
     <div id="ing-det-${g.i}" hidden>
       ${shops}
       <div class="err" id="ing-err-${g.i}"></div>
-      <div class="row" style="gap:8px">
+      ${isAdminOwner()?`<div class="row" style="gap:8px">
         <button type="button" class="btn sm" onclick="saveIngredientGroup(${g.i})">Save</button>
         <button type="button" class="btn ghost sm" onclick="deleteIngredient(${g.i})">Remove</button>
-      </div>
+      </div>`:""}
     </div>
   </div>`;
 }
@@ -2974,7 +3002,7 @@ async function insertIngredientRow(fields){
   return res.error;
 }
 async function saveNewIngredient(){
-  if(!sb||!isAdmin())return;
+  if(!sb||!isAdminOwner())return;
   const errEl=document.getElementById("ing-add-err");
   const fields={
     name:(document.getElementById("ing-add-name")||{}).value,
@@ -2996,7 +3024,7 @@ async function saveNewIngredient(){
   await showIngredientsScreen();
 }
 async function saveIngredientGroup(i){
-  if(!sb||!isAdmin())return;
+  if(!sb||!isAdminOwner())return;
   const errEl=document.getElementById("ing-err-"+i);
   const g=(window.__ingGroups||[])[i];
   if(!g)return;
@@ -3065,6 +3093,8 @@ async function deleteIngredient(i){
 async function showIngredientsScreen(){
   await loadIngredientPricesAdmin();
   renderIngredients();
+  const addBtn=document.getElementById("ing-add-btn");
+  if(addBtn)addBtn.style.display=isAdminOwner()?"":"none";
 }
 
 function mealEditorHtml(m){
@@ -3244,7 +3274,7 @@ async function saveMealEditor(mode){
   }
 }
 async function adminVerifyMeal(id){
-  if(!sb||!isAdmin()||!id)return;
+  if(!sb||!isAdminOwner()||!id)return;
   const m=(window.__adminMeals||[]).find(x=>+x.id===+id);
   if(!m||!adminMealReady(m)){openMealEditor(id);return;}
   const {error}=await sb.from("meals").update({reviewed_at:new Date().toISOString()}).eq("id",id);
@@ -3312,20 +3342,20 @@ async function renderAdmin(){
       ${!unpaid&&o.status!=="delivered"?`<div class="sdetail">🚚 ${promised?`<b>MUST book</b> ${esc(promised)}${normSlot(o.delivery_slot)?` · booked ${esc(normSlot(o.delivery_slot))}`:""}`:normSlot(o.delivery_slot)?`<b>${esc(o.store)} slot</b> ${esc(normSlot(o.delivery_slot))}`:`customer expects it by <b>${etaDate(o.created_at)?esc(fmtDay(etaDate(o.created_at))):"—"}</b> (order + ${ETA_DAYS} days) — no slot saved yet`}</div>`:""}
       <div class="sdetail" style="margin:6px 0;white-space:normal">${items.map(b=>`${+b.q||0}× ${esc(b.product||b.i)}`).join(" · ")}</div>
       <div class="status-bar">
-        <button type="button" class="status-seg ${o.status==="new"?"active":"done"}" ${unpaid?"disabled":""} onclick="adminSetStatus(${o.id},'new')">New</button>
-        <button type="button" class="status-seg ${o.status==="ordered"?"active":o.status==="delivered"?"done":""}" ${unpaid?"disabled":""} onclick="adminSetStatus(${o.id},'ordered')">Ordered</button>
-        <button type="button" class="status-seg ${o.status==="delivered"?"active":""}" ${unpaid?"disabled":""} onclick="adminSetStatus(${o.id},'delivered')">Delivered</button>
+        <button type="button" class="status-seg ${o.status==="new"?"active":"done"}" ${unpaid||!isAdminOwner()?"disabled":""} onclick="adminSetStatus(${o.id},'new')">New</button>
+        <button type="button" class="status-seg ${o.status==="ordered"?"active":o.status==="delivered"?"done":""}" ${unpaid||!isAdminOwner()?"disabled":""} onclick="adminSetStatus(${o.id},'ordered')">Ordered</button>
+        <button type="button" class="status-seg ${o.status==="delivered"?"active":""}" ${unpaid||!isAdminOwner()?"disabled":""} onclick="adminSetStatus(${o.id},'delivered')">Delivered</button>
       </div>
       <div style="margin-top:8px">${adminPayPanel(o)}</div>
       ${adminSlotPanel(o)}
       <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
         <button class="btn ghost sm" onclick="navigator.clipboard.writeText(adminListText(window.__adminOrders[${o.id}])).then(()=>{this.textContent='✓ Copied'})">📋 Copy list</button>
-        ${o.status==="delivered"&&!o.received_confirmed_at&&(Object.prototype.hasOwnProperty.call(o,"delivered_at")||Object.prototype.hasOwnProperty.call(o,"received_confirmed_at"))?`<button type="button" class="btn sm" onclick="adminMarkReceived(${+o.id||0})">Mark complete</button>`:""}
+        ${isAdminOwner()&&o.status==="delivered"&&!o.received_confirmed_at&&(Object.prototype.hasOwnProperty.call(o,"delivered_at")||Object.prototype.hasOwnProperty.call(o,"received_confirmed_at"))?`<button type="button" class="btn sm" onclick="adminMarkReceived(${+o.id||0})">Mark complete</button>`:""}
         ${storeInfo?`<a class="btn ghost sm" style="text-decoration:none" target="_blank" rel="noopener" href="${storeInfo.home}">Open ${esc(o.store)} ↗</a>`:""}
       </div></div>`;}).join("");
 }
 async function adminSetStatus(id,status){
-  if(!sb||!isAdmin())return;
+  if(!sb||!isAdminOwner())return;
   const {error}=await sb.from("orders").update({status}).eq("id",id);
   if(error){alert(error.message||"Could not update the status.");return;}
   renderAdmin();
@@ -3355,6 +3385,7 @@ async function confirmOrderReceived(id){
   await hydrateOrdersFromDb();
 }
 async function adminMarkReceived(id){
+  if(!sb||!isAdminOwner())return;
   id=+id||0;
   if(!sb||!isAdmin()||!id)return;
   const {error}=await sb.rpc("admin_mark_received",{p_order_id:id});
@@ -3362,7 +3393,7 @@ async function adminMarkReceived(id){
   await renderAdmin();
 }
 async function adminSendTestEmail(){
-  if(!sb||!isAdmin())return;
+  if(!sb||!isAdminOwner())return;
   const btn=document.getElementById("admin-test-email");
   const msg=document.getElementById("admin-test-email-msg");
   if(btn){btn.disabled=true;btn.textContent="Sending…";}
@@ -3382,6 +3413,7 @@ async function adminSendTestEmail(){
 }
 // Capture the EXACT store total against the Stripe hold (never more than held).
 async function adminCapture(id){
+  if(!sb||!isAdminOwner())return;
   const inp=document.getElementById("cap-"+id);
   const btn=document.getElementById("cap-btn-"+id);
   const prev=document.getElementById("cap-prev-"+id);

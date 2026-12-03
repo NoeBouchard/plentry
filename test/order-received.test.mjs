@@ -18,6 +18,9 @@ const FIXTURE = `
   create or replace function public.is_admin_aal2() returns boolean
     language sql stable
     as $$ select current_setting('plentry.test_admin', true) = '1' $$;
+  create or replace function public.is_admin_owner_aal2() returns boolean
+    language sql stable
+    as $$ select current_setting('plentry.test_admin', true) = '1' $$;
   create table public.orders (
     id bigint generated always as identity primary key,
     user_id uuid,
@@ -117,7 +120,7 @@ describe("I-O19 order receipt (PGlite)", () => {
       /order cannot be confirmed/,
     );
     await db.exec("select set_config('plentry.test_admin', '', false)");
-    await assert.rejects(() => db.query(`select public.admin_mark_received(${id})`), /admin only|order cannot be marked received/);
+    await assert.rejects(() => db.query(`select public.admin_mark_received(${id})`), /admin owner only|order cannot be marked received/);
 
     await db.exec(sql);
     const again = await db.query(`select received_confirmed_by from public.orders where email = 'historic@x.com'`);
@@ -282,7 +285,7 @@ describe("I-O19 order receipt (PGlite)", () => {
     await db.exec("set role authenticated");
     const at = await db.query(`select public.confirm_order_received(${rpcId}) as at`);
     assert.ok(at.rows[0].at);
-    await assert.rejects(() => db.query(`select public.admin_mark_received(${opsId})`), /admin only/);
+    await assert.rejects(() => db.query(`select public.admin_mark_received(${opsId})`), /admin owner only/);
     await db.exec("reset role");
     await db.exec("select set_config('plentry.test_admin', '1', false)");
     await db.exec("set role authenticated");

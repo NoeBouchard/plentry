@@ -146,9 +146,9 @@ describe("source contracts", () => {
     assert.match(html, /\.tstep::before\{[^}]*background:#fff/);
     assert.match(html, /\.tstep\.done::before\{[^}]*background:var\(--green\)/);
     assert.doesNotMatch(html, /\.tstep\.active::before/);
-    // Only the Ops handlers write delivery_slot; edge functions never touch it.
-    assert.match(html, /async function adminSaveSlot\(id\)\{\s*if\(!sb\|\|!isAdmin\(\)\)return;/);
-    assert.match(html, /async function adminConfirmSlot\(id\)\{\s*if\(!sb\|\|!isAdmin\(\)\)return;/);
+    // Only the Ops handlers write delivery_slot; edge functions never touch it. Owner-only (write).
+    assert.match(html, /async function adminSaveSlot\(id\)\{\s*if\(!sb\|\|!isAdminOwner\(\)\)return;/);
+    assert.match(html, /async function adminConfirmSlot\(id\)\{\s*if\(!sb\|\|!isAdminOwner\(\)\)return;/);
     assert.match(html, /const patch=\{delivery_slot:slot\|\|null\};/);
     assert.match(html, /function openIssueThread/);
     assert.match(html, /id="nav-inbox"/);
@@ -347,13 +347,14 @@ describe("source contracts", () => {
     assert.match(pay, /payment_intent_data\[shipping\]\[address\]\[line1\]/);
   });
 
-  it("I-M07 admin capture is email-gated on the server; I-A15 the browser asks is_admin() and reads only user_id", () => {
+  it("I-M07 admin capture is email-gated on the server; I-A15 the browser asks is_admin() and reads user_id+role", () => {
     // Explicit messages: without one, a failure prints the whole file into public CI logs.
     assert.match(pay, /const ADMIN_EMAIL = '[^'\s]+@[^'\s]+'/, "pay names the founder");
     assert.doesNotMatch(html, /ADMIN_EMAIL/, "I-A15: the browser holds no admin address");
     assert.match(pay, /ctx\.userClaims\?\.email !== ADMIN_EMAIL/, "pay compares the JWT email");
     assert.match(html, /sb\.rpc\("is_admin"\)/);
-    assert.match(html, /sb\.from\("admins"\)\.select\("user_id"\)\.eq\("user_id",S\.user\.id\)\.maybeSingle\(\)/);
+    // Client reads user_id+role (not sensitive data like email/password).
+    assert.match(html, /sb\.from\("admins"\)\.select\("user_id,role"\)\.eq\("user_id",S\.user\.id\)\.maybeSingle\(\)/);
   });
 
   it("new AI meals search TheMealDB by dish name once", () => {
@@ -671,8 +672,14 @@ describe("source contracts", () => {
     assert.match(sql, /select public\.is_admin\(\)\s+and \(auth\.jwt\(\)->>'aal'\) = 'aal2'/);
     assert.match(sql, /grant execute on function public\.is_admin_aal2\(\) to authenticated/);
     assert.match(sql, /revoke all on function public\.is_admin_aal2\(\) from public, anon, authenticated/);
-    for (const pol of ["admin select all orders", "admin update all orders", "admin update meals review", "admin insert meals"]) {
-      assert.match(sql, new RegExp(`create policy "${pol}"[\\s\\S]*?is_admin_aal2\\(\\)`), pol);
+    // Owner role function for write operations
+    assert.match(sql, /create or replace function public\.is_admin_owner_aal2\(\) returns boolean/);
+    assert.match(sql, /where user_id = auth\.uid\(\) and role = 'owner'/);
+    // Read policies use is_admin_aal2() (any admin + aal2)
+    assert.match(sql, new RegExp(`create policy "admin select all orders"[\\s\\S]*?is_admin_aal2\\(\\)`));
+    // Write policies use is_admin_owner_aal2() (owner + aal2)
+    for (const pol of ["admin update all orders", "admin update meals review", "admin insert meals"]) {
+      assert.match(sql, new RegExp(`create policy "${pol}"[\\s\\S]*?is_admin_owner_aal2\\(\\)`), pol);
     }
     assert.match(sql, /drop policy if exists "admins insert admins" on public\.admins/);
     assert.doesNotMatch(sql, /create policy "admins insert admins"/);
@@ -696,7 +703,8 @@ describe("source contracts", () => {
     assert.match(sql, /create policy "admin insert ingredient_prices"/);
     assert.match(sql, /create policy "admin update ingredient_prices"/);
     assert.match(sql, /create policy "admin delete ingredient_prices"/);
-    assert.match(sql, /for insert to authenticated\s+with check \(public\.is_admin_aal2\(\)\)/);
+    // Write operations (INSERT/UPDATE/DELETE) use is_admin_owner_aal2()
+    assert.match(sql, /for insert to authenticated\s+with check \(public\.is_admin_owner_aal2\(\)\)/);
     // Required fields and invariant checks live in the database, not only the client.
     assert.match(sql, /create or replace function public\.validate_meal_write\(\)/);
     const mealFn = sql.slice(sql.indexOf("function public.validate_meal_write"), sql.indexOf("function public.validate_ingredient_price"));
@@ -1048,7 +1056,8 @@ describe("I-O20 order completion email", () => {
     assert.match(orderEmail, /idempotencyKey: `order-complete\/\$\{orderId\}`/);
     assert.match(emailSrc, /'Idempotency-Key': input\.idempotencyKey/);
     assert.match(orderEmail, /body\?\.task === 'test'/);
-    assert.match(orderEmail, /is_admin_aal2/);
+    // Test email path is owner-only write operation
+    assert.match(orderEmail, /is_admin_owner_aal2/);
     assert.match(orderEmail, /claims\?\.aal !== 'aal2'/);
     assert.match(orderEmail, /order_email_test/);
     assert.match(orderEmail, /allow\(/);
@@ -1270,7 +1279,8 @@ describe("I-O19 order receipt (applied 28 Oct 2026)", () => {
     assert.doesNotMatch(body, /grant execute on function public\.confirm_order_received\(bigint\) to (anon|public)/);
     assert.doesNotMatch(body, /grant execute on function public\.admin_mark_received\(bigint\) to (anon|public)/);
     assert.match(body, /auth\.uid\(\)/);
-    assert.match(body, /is_admin_aal2\(\)/);
+    // admin_mark_received now uses is_admin_owner_aal2() (owner-only write)
+    assert.match(body, /is_admin_owner_aal2\(\)/);
     assert.match(raw, /^--\s+select cron\.unschedule\('plentry_auto_complete'\);/m);
     assert.match(raw, /^--\s+drop function if exists public\.confirm_order_received\(bigint\);/m);
     assert.match(raw, /^--\s+alter table public\.orders drop column if exists delivered_at;/m);

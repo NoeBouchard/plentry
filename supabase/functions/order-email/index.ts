@@ -173,7 +173,7 @@ async function sendTestEmail(req: Request, ctx: any): Promise<Response> {
   const url = Deno.env.get('SUPABASE_URL')
   const anon = Deno.env.get('SUPABASE_ANON_KEY')
   if (!url || !anon) return Response.json({ error: 'forbidden' }, { status: 403 })
-  const adminCheck = await fetch(`${url}/rest/v1/rpc/is_admin_aal2`, {
+  const adminCheck = await fetch(`${url}/rest/v1/rpc/is_admin_owner_aal2`, {
     method: 'POST',
     headers: {
       apikey: anon,
