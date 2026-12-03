@@ -18,6 +18,18 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
   const CUSTOMER = "00000000-0000-4000-8000-000000000003";
 
   let db;
+  
+  // Helper to set JWT claims for tests
+  async function signIn(userId, email, aal = "aal2") {
+    const claims = JSON.stringify({sub: userId, email, role: "authenticated", aal});
+    await db.exec(`select set_config('request.jwt.claims', '${claims}', false)`);
+    await db.exec("set role authenticated");
+  }
+  
+  async function signOut() {
+    await db.exec("reset role");
+    await db.exec(`select set_config('request.jwt.claims', '', false)`);
+  }
   before(async () => {
     try {
       db = new PGlite();
@@ -62,6 +74,7 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
       alter table public.orders enable row level security;
       create policy "insert own orders" on public.orders for insert with check (auth.uid() = user_id);
       create policy "select own orders" on public.orders for select using (auth.uid() = user_id);
+      grant select, update on public.orders to authenticated;
       
       create table if not exists public.meals (
         id bigint generated always as identity primary key,
@@ -70,6 +83,7 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
         created_by uuid
       );
       alter table public.meals enable row level security;
+      grant select, insert, update on public.meals to authenticated;
       
       create table if not exists public.ingredient_prices (
         id bigint generated always as identity primary key,
@@ -79,6 +93,7 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
       );
       alter table public.ingredient_prices enable row level security;
       create policy "read ingredient prices" on public.ingredient_prices for select using (true);
+      grant select, insert, update, delete on public.ingredient_prices to authenticated;
       
       create table if not exists public.order_messages (
         id bigint generated always as identity primary key,
@@ -88,6 +103,7 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
         created_at timestamptz default now()
       );
       alter table public.order_messages enable row level security;
+      grant select, insert on public.order_messages to authenticated;
     `);
     
     // Insert test data BEFORE applying RLS policies
@@ -124,112 +140,114 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
   });
 
   it("is_admin_owner_aal2() returns true for owner at aal2", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${FOUNDER}","email":"${FOUNDER_EMAIL}","role":"authenticated","aal":"aal2"}';`);
+    const claims = JSON.stringify({sub: FOUNDER, email: FOUNDER_EMAIL, role: "authenticated", aal: "aal2"});
+    await db.exec(`select set_config('request.jwt.claims', '${claims}', false)`);
     const r = await db.query("select public.is_admin_owner_aal2()");
     assert.equal(r.rows[0].is_admin_owner_aal2, true);
-    await db.exec("reset request.jwt.claims;");
+    await db.exec(`select set_config('request.jwt.claims', '', false)`);
   });
 
   it("is_admin_owner_aal2() returns false for viewer at aal2", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal2"}';`);
+    const claims = JSON.stringify({sub: VIEWER, email: "viewer@example.test", role: "authenticated", aal: "aal2"});
+    await db.exec(`select set_config('request.jwt.claims', '${claims}', false)`);
     const r = await db.query("select public.is_admin_owner_aal2()");
     assert.equal(r.rows[0].is_admin_owner_aal2, false);
-    await db.exec("reset request.jwt.claims;");
+    await db.exec(`select set_config('request.jwt.claims', '', false)`);
   });
 
   it("is_admin_aal2() returns true for both owner and viewer at aal2", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${FOUNDER}","email":"${FOUNDER_EMAIL}","role":"authenticated","aal":"aal2"}';`);
+    await signIn(FOUNDER, FOUNDER_EMAIL);
     let r = await db.query("select public.is_admin_aal2()");
     assert.equal(r.rows[0].is_admin_aal2, true);
     
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal2"}';`);
+    await signIn(VIEWER, "viewer@example.test");
     r = await db.query("select public.is_admin_aal2()");
     assert.equal(r.rows[0].is_admin_aal2, true);
     
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("viewer at aal2 can SELECT all orders", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal2"}';`);
+    await signIn(VIEWER, "viewer@example.test");
     const r = await db.query("select * from public.orders");
     assert.ok(r.rows.length >= 1, "viewer can read orders");
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("viewer at aal2 cannot UPDATE orders", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal2"}';`);
+    await signIn(VIEWER, "viewer@example.test");
     const r = await db.query("update public.orders set status = 'delivered' where user_id = $1 returning *", [CUSTOMER]);
     assert.equal(r.rows.length, 0, "viewer cannot update orders");
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("owner at aal2 can UPDATE orders", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${FOUNDER}","email":"${FOUNDER_EMAIL}","role":"authenticated","aal":"aal2"}';`);
+    await signIn(FOUNDER, FOUNDER_EMAIL, "aal2");
     const r = await db.query("update public.orders set status = 'ordered' where user_id = $1 returning *", [CUSTOMER]);
     assert.equal(r.rows.length, 1, "owner can update orders");
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("viewer at aal2 can SELECT meals including drafts", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal2"}';`);
+    await signIn(VIEWER, "viewer@example.test", "aal2");
     const r = await db.query("select * from public.meals");
     assert.ok(r.rows.length >= 1, "viewer can read meals");
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("viewer at aal2 cannot INSERT meals", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal2"}';`);
+    await signIn(VIEWER, "viewer@example.test", "aal2");
     await assert.rejects(
       async () => db.query("insert into public.meals (name) values ('Viewer Meal')"),
       /new row violates row-level security policy/,
       "viewer cannot insert meals"
     );
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("viewer at aal2 cannot UPDATE meals", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal2"}';`);
+    await signIn(VIEWER, "viewer@example.test", "aal2");
     const r = await db.query("update public.meals set reviewed_at = now() returning *");
     assert.equal(r.rows.length, 0, "viewer cannot update meals");
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("owner at aal2 can INSERT and UPDATE meals", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${FOUNDER}","email":"${FOUNDER_EMAIL}","role":"authenticated","aal":"aal2"}';`);
+    await signIn(FOUNDER, FOUNDER_EMAIL, "aal2");
     let r = await db.query("insert into public.meals (name) values ('Owner Meal') returning *");
     assert.equal(r.rows.length, 1, "owner can insert meals");
     
     r = await db.query("update public.meals set reviewed_at = now() where name = 'Owner Meal' returning *");
     assert.equal(r.rows.length, 1, "owner can update meals");
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("viewer at aal2 cannot INSERT ingredient_prices", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal2"}';`);
+    await signIn(VIEWER, "viewer@example.test", "aal2");
     await assert.rejects(
       async () => db.query("insert into public.ingredient_prices (meal_key, store, price_gbp) values ('viewer_test', 'tesco', 2.00)"),
       /new row violates row-level security policy/,
       "viewer cannot insert ingredient_prices"
     );
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("viewer at aal2 cannot UPDATE ingredient_prices", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal2"}';`);
+    await signIn(VIEWER, "viewer@example.test", "aal2");
     const r = await db.query("update public.ingredient_prices set price_gbp = 3.00 returning *");
     assert.equal(r.rows.length, 0, "viewer cannot update ingredient_prices");
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("viewer at aal2 cannot DELETE ingredient_prices", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal2"}';`);
+    await signIn(VIEWER, "viewer@example.test", "aal2");
     const r = await db.query("delete from public.ingredient_prices returning *");
     assert.equal(r.rows.length, 0, "viewer cannot delete ingredient_prices");
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("owner at aal2 can INSERT, UPDATE, DELETE ingredient_prices", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${FOUNDER}","email":"${FOUNDER_EMAIL}","role":"authenticated","aal":"aal2"}';`);
+    await signIn(FOUNDER, FOUNDER_EMAIL, "aal2");
     let r = await db.query("insert into public.ingredient_prices (meal_key, store, price_gbp) values ('owner_test', 'tesco', 2.50) returning *");
     assert.equal(r.rows.length, 1, "owner can insert ingredient_prices");
     
@@ -238,52 +256,52 @@ describe("Viewer admin role: admin_roles.sql on PGlite", () => {
     
     r = await db.query("delete from public.ingredient_prices where meal_key = 'owner_test' returning *");
     assert.equal(r.rows.length, 1, "owner can delete ingredient_prices");
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("viewer at aal2 can SELECT order_messages", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal2"}';`);
+    await signIn(VIEWER, "viewer@example.test", "aal2");
     const r = await db.query("select * from public.order_messages");
     // Should return 0 or more rows without error
     assert.ok(Array.isArray(r.rows), "viewer can read order_messages");
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("viewer at aal2 cannot INSERT order_messages as ops", async () => {
     const orderId = (await db.query("select id from public.orders limit 1")).rows[0].id;
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal2"}';`);
+    await signIn(VIEWER, "viewer@example.test", "aal2");
     await assert.rejects(
       async () => db.query("insert into public.order_messages (order_id, author_role, body) values ($1, 'ops', 'Test message')", [orderId]),
       /new row violates row-level security policy/,
       "viewer cannot insert order_messages as ops"
     );
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("owner at aal2 can INSERT order_messages as ops", async () => {
     const orderId = (await db.query("select id from public.orders limit 1")).rows[0].id;
-    await db.exec(`set local request.jwt.claims = '{"sub":"${FOUNDER}","email":"${FOUNDER_EMAIL}","role":"authenticated","aal":"aal2"}';`);
+    await signIn(FOUNDER, FOUNDER_EMAIL, "aal2");
     const r = await db.query("insert into public.order_messages (order_id, author_role, body) values ($1, 'ops', 'Owner message') returning *", [orderId]);
     assert.equal(r.rows.length, 1, "owner can insert order_messages as ops");
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("viewer at aal1 gets no writes (same as aal2)", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${VIEWER}","email":"viewer@example.test","role":"authenticated","aal":"aal1"}';`);
+    await signIn(VIEWER, "viewer@example.test", "aal1");
     const r = await db.query("update public.orders set status = 'delivered' returning *");
     assert.equal(r.rows.length, 0, "viewer at aal1 cannot update orders");
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 
   it("customer at aal2 is not admin and cannot read other orders", async () => {
-    await db.exec(`set local request.jwt.claims = '{"sub":"${CUSTOMER}","email":"customer@example.test","role":"authenticated","aal":"aal2"}';`);
+    await signIn(CUSTOMER, "customer@example.test", "aal2");
     const r = await db.query("select public.is_admin_aal2()");
     assert.equal(r.rows[0].is_admin_aal2, false, "customer is not admin");
     
     const orders = await db.query("select * from public.orders");
     assert.equal(orders.rows.length, 1, "customer sees only own order");
     assert.equal(orders.rows[0].user_id, CUSTOMER);
-    await db.exec("reset request.jwt.claims;");
+    await signOut();
   });
 });
 
