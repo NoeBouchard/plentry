@@ -16,19 +16,6 @@ describe("Viewer role security: SQL file scan for insecure write policies", () =
   const PROTECTED_TABLES = ["orders", "meals", "ingredient_prices", "order_messages"];
   const WRITE_OPERATIONS = ["insert", "update", "delete"];
 
-  // Patterns that indicate a write policy using is_admin_aal2() instead of is_admin_owner_aal2()
-  const insecurePatterns = PROTECTED_TABLES.flatMap(table =>
-    WRITE_OPERATIONS.map(op => ({
-      table,
-      op,
-      // Match: create policy ... on {table} for {op} ... using/with check (... is_admin_aal2() ...)
-      pattern: new RegExp(
-        `create\\s+policy\\s+.*on\\s+public\\.${table}\\s+for\\s+${op}.*(?:using|with\\s+check)\\s*\\([^)]*is_admin_aal2\\(\\)`,
-        "is"
-      ),
-    }))
-  );
-
   // Patterns for security definer functions that write to protected tables and check is_admin_aal2()
   const functionPatterns = [
     {
@@ -45,9 +32,25 @@ describe("Viewer role security: SQL file scan for insecure write policies", () =
     for (const file of sqlFiles) {
       const content = readFileSync(path.join(SUPABASE_DIR, file), "utf8");
 
-      for (const { table, op, pattern } of insecurePatterns) {
-        if (pattern.test(content)) {
-          violations.push(`${file}: ${table} ${op.toUpperCase()} policy uses is_admin_aal2() instead of is_admin_owner_aal2()`);
+      // Find all CREATE POLICY statements for protected tables and write operations
+      for (const table of PROTECTED_TABLES) {
+        for (const op of WRITE_OPERATIONS) {
+          // Match: create policy ... on {table} for {op} ... semicolon
+          const policyPattern = new RegExp(
+            `create\\s+policy\\s+[^;]+on\\s+public\\.${table}\\s+for\\s+${op}[^;]+;`,
+            "gis"
+          );
+          const policyMatches = content.match(policyPattern) || [];
+
+          for (const policyText of policyMatches) {
+            // Check if this policy uses is_admin_aal2() (bad) and not is_admin_owner_aal2() (good)
+            const usesAdminAal2 = /(?:using|with\s+check)\s*\([^)]*\bis_admin_aal2\(\)/i.test(policyText);
+            const usesOwnerAal2 = /(?:using|with\s+check)\s*\([^)]*\bis_admin_owner_aal2\(\)/i.test(policyText);
+
+            if (usesAdminAal2 && !usesOwnerAal2) {
+              violations.push(`${file}: ${table} ${op.toUpperCase()} policy uses is_admin_aal2() instead of is_admin_owner_aal2()`);
+            }
+          }
         }
       }
     }
