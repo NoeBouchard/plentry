@@ -46,26 +46,8 @@
 
 begin;
 
--- Define is_admin_owner_aal2() if not already defined (safe to re-run, idempotent).
--- admin_mark_received() requires this function (owner role + aal2).
-create or replace function public.is_admin_owner_aal2() returns boolean
-language sql stable security definer set search_path = public
-as $$
-  select (
-    exists (
-      select 1 from public.admins
-      where user_id = auth.uid() and role = 'owner'
-    )
-    or (
-      not exists (select 1 from public.admins)
-      and (auth.jwt()->>'email') = 'noyouchka.bouchard@gmail.com'
-    )
-  )
-  and (auth.jwt()->>'aal') = 'aal2'
-$$;
-
-revoke all on function public.is_admin_owner_aal2() from public, anon, authenticated;
-grant execute on function public.is_admin_owner_aal2() to authenticated;
+-- admin_mark_received() requires is_admin_owner_aal2() (owner role + aal2).
+-- This function is defined in admin_roles.sql and must be applied before this file.
 
 alter table public.orders add column if not exists delivered_at timestamptz;
 alter table public.orders add column if not exists received_confirmed_at timestamptz;
