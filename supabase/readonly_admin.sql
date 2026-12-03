@@ -22,8 +22,10 @@
 -- REVERT (remove the viewer admin):
 --   delete from public.admins where email='hphy3mzv@mail.grokbot.com';
 --
--- FULL POLICY ROLLBACK (back to owner-only, no role column):
---   Re-run supabase/admin_roles.sql (which does not have the role column).
+-- FULL ROLE REMOVAL (if the viewer role is ever abandoned entirely):
+--   The old write policies must be recreated by hand on is_admin_aal2() (not is_admin_owner_aal2()).
+--   Do NOT re-run supabase/admin_roles.sql expecting that: admin_roles.sql now defines the role column
+--   and is_admin_owner_aal2(), so re-running it keeps the owner check.
 --
 -- PRIVACY: A viewer admin can read ALL customer orders (names, addresses, items, totals).
 -- Treat this account as sensitive: credentials only as box/CI secrets, 2-step enrolled,
