@@ -294,7 +294,7 @@ describe("Viewer role: SQL file contracts", () => {
   });
 
   it("SQL file documents the INSERT statement for e2e account", () => {
-    assert.match(readonlySql, /insert into public\.admins.*select.*from auth\.users.*where email='hphy3mzv@mail\.grokbot\.com'/i, "INSERT statement documented");
+    assert.match(readonlySql, /insert into public\.admins.*select.*email.*'viewer'.*from auth\.users.*where email='hphy3mzv@mail\.grokbot\.com'/is, "INSERT statement documented");
   });
 
   it("SQL file documents the single-line DELETE revert", () => {
