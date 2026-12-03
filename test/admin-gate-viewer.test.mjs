@@ -10,8 +10,7 @@ import { PGlite } from "@electric-sql/pglite";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(path.join(ROOT, file), "utf8");
 
-describe("Viewer admin role: readonly_admin.sql on PGlite", () => {
-  const readonlySql = read("supabase/readonly_admin.sql");
+describe("Viewer admin role: admin_roles.sql on PGlite", () => {
   const rolesSql = read("supabase/admin_roles.sql");
   const FOUNDER_EMAIL = rolesSql.match(/where email = '([^']+)'/)[1];
   const FOUNDER = "00000000-0000-4000-8000-000000000001";
@@ -20,11 +19,13 @@ describe("Viewer admin role: readonly_admin.sql on PGlite", () => {
 
   let db;
   before(async () => {
-    db = new PGlite();
-    await db.exec("create extension if not exists pgcrypto;");
-    // Minimal schema for testing
-    await db.exec(`
-      create schema if not exists auth;
+    try {
+      db = new PGlite();
+      // Minimal schema for testing
+      await db.exec(`
+        create role anon nologin;
+        create role authenticated nologin;
+        create schema if not exists auth;
       create table if not exists auth.users (
         id uuid primary key,
         email text unique not null
@@ -34,9 +35,9 @@ describe("Viewer admin role: readonly_admin.sql on PGlite", () => {
         ('${VIEWER}', 'viewer@example.test'),
         ('${CUSTOMER}', 'customer@example.test');
       
-      create or replace function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claims', true)::json->>'sub', '')::uuid $$;
-      create or replace function auth.jwt() returns json language sql stable as $$ select nullif(current_setting('request.jwt.claims', true), '')::json $$;
-      create or replace function auth.role() returns text language sql stable as $$ select nullif(current_setting('request.jwt.claims', true)::json->>'role', '') $$;
+      create or replace function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
+      create or replace function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claims', true)::jsonb->>'sub', '')::uuid $$;
+      create or replace function auth.role() returns text language sql stable as $$ select nullif(current_setting('request.jwt.claims', true)::jsonb->>'role', '') $$;
       
       create table if not exists public.profiles (
         id uuid primary key references auth.users(id),
@@ -83,30 +84,31 @@ describe("Viewer admin role: readonly_admin.sql on PGlite", () => {
         id bigint generated always as identity primary key,
         order_id bigint not null references public.orders(id),
         author_role text not null check (author_role in ('customer', 'ops')),
-        body text not null
+        body text not null,
+        created_at timestamptz default now()
       );
       alter table public.order_messages enable row level security;
     `);
     
-    // Apply admin_roles.sql first
-    await db.exec(rolesSql);
-    
-    // Apply readonly_admin.sql
-    await db.exec(readonlySql);
-    
-    // Manually insert viewer admin (simulating the INSERT command from docs)
-    await db.exec(`insert into public.admins (user_id, email, role) values ('${VIEWER}', 'viewer@example.test', 'viewer');`);
-    
-    // Insert test data
+    // Insert test data BEFORE applying RLS policies
     await db.exec(`
-      set local request.jwt.claims = '{"sub":"${CUSTOMER}","role":"authenticated","aal":"aal2"}';
       insert into public.orders (user_id, name, email, store, total, status, payment_status)
       values ('${CUSTOMER}', 'Test Customer', 'customer@example.test', 'Tesco', 50.00, 'new', 'authorized');
-      reset request.jwt.claims;
       
       insert into public.meals (name, reviewed_at) values ('Test Meal', now());
       insert into public.ingredient_prices (meal_key, store, price_gbp) values ('test', 'tesco', 1.50);
     `);
+    
+    // Apply admin_roles.sql (self-contained, defines everything needed)
+    await db.exec(rolesSql);
+    
+    // Manually insert viewer admin (simulating the INSERT command from docs)
+    await db.exec(`insert into public.admins (user_id, email, role) values ('${VIEWER}', 'viewer@example.test', 'viewer');`);
+    } catch (e) {
+      // Log error for debugging
+      console.error('Setup failed:', e.message);
+      throw e;
+    }
   });
 
   it("founder row defaults to owner role", async () => {
