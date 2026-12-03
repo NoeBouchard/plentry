@@ -120,7 +120,7 @@ describe("I-O19 order receipt (PGlite)", () => {
       /order cannot be confirmed/,
     );
     await db.exec("select set_config('plentry.test_admin', '', false)");
-    await assert.rejects(() => db.query(`select public.admin_mark_received(${id})`), /admin only|order cannot be marked received/);
+    await assert.rejects(() => db.query(`select public.admin_mark_received(${id})`), /admin owner only|order cannot be marked received/);
 
     await db.exec(sql);
     const again = await db.query(`select received_confirmed_by from public.orders where email = 'historic@x.com'`);

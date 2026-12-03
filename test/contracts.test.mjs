@@ -1277,7 +1277,8 @@ describe("I-O19 order receipt (applied 28 Oct 2026)", () => {
     assert.doesNotMatch(body, /grant execute on function public\.confirm_order_received\(bigint\) to (anon|public)/);
     assert.doesNotMatch(body, /grant execute on function public\.admin_mark_received\(bigint\) to (anon|public)/);
     assert.match(body, /auth\.uid\(\)/);
-    assert.match(body, /is_admin_aal2\(\)/);
+    // admin_mark_received now uses is_admin_owner_aal2() (owner-only write)
+    assert.match(body, /is_admin_owner_aal2\(\)/);
     assert.match(raw, /^--\s+select cron\.unschedule\('plentry_auto_complete'\);/m);
     assert.match(raw, /^--\s+drop function if exists public\.confirm_order_received\(bigint\);/m);
     assert.match(raw, /^--\s+alter table public\.orders drop column if exists delivered_at;/m);
