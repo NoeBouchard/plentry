@@ -2501,14 +2501,18 @@ let adminStatus=false; // cached after login
 let adminRole=null; // 'owner' | 'viewer' | null
 async function checkAdminStatus(){
   if(!sb||!S.user){adminStatus=false;adminRole=null;return false;}
+  let rpcAnswered=false;
   try{
     if(sb.rpc){
       const rpc=await sb.rpc("is_admin");
-      if(rpc&&!rpc.error&&(rpc.data===true||rpc.data===false)){adminStatus=rpc.data===true;}
+      if(rpc&&!rpc.error&&(rpc.data===true||rpc.data===false)){
+        adminStatus=rpc.data===true;
+        rpcAnswered=true;
+      }
     }
   }catch(e){}
   // is_admin() gave no answer. RLS lets a member read their own row; anything else is not admin.
-  if(!adminStatus){
+  if(!rpcAnswered){
     try{
       const {data,error}=await sb.from("admins").select("user_id,role").eq("user_id",S.user.id).maybeSingle();
       adminStatus=!error&&!!data;
@@ -2516,7 +2520,7 @@ async function checkAdminStatus(){
       // Fallback during rollout: if role column missing or data.role undefined, treat as owner for UI.
       if(adminStatus&&!adminRole){adminRole='owner';}
     }catch(e){adminStatus=false;adminRole=null;}
-  }else{
+  }else if(adminStatus){
     // is_admin() said true; fetch the role.
     try{
       const {data,error}=await sb.from("admins").select("role").eq("user_id",S.user.id).maybeSingle();

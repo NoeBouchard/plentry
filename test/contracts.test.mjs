@@ -146,9 +146,9 @@ describe("source contracts", () => {
     assert.match(html, /\.tstep::before\{[^}]*background:#fff/);
     assert.match(html, /\.tstep\.done::before\{[^}]*background:var\(--green\)/);
     assert.doesNotMatch(html, /\.tstep\.active::before/);
-    // Only the Ops handlers write delivery_slot; edge functions never touch it.
-    assert.match(html, /async function adminSaveSlot\(id\)\{\s*if\(!sb\|\|!isAdmin\(\)\)return;/);
-    assert.match(html, /async function adminConfirmSlot\(id\)\{\s*if\(!sb\|\|!isAdmin\(\)\)return;/);
+    // Only the Ops handlers write delivery_slot; edge functions never touch it. Owner-only (write).
+    assert.match(html, /async function adminSaveSlot\(id\)\{\s*if\(!sb\|\|!isAdminOwner\(\)\)return;/);
+    assert.match(html, /async function adminConfirmSlot\(id\)\{\s*if\(!sb\|\|!isAdminOwner\(\)\)return;/);
     assert.match(html, /const patch=\{delivery_slot:slot\|\|null\};/);
     assert.match(html, /function openIssueThread/);
     assert.match(html, /id="nav-inbox"/);
@@ -347,13 +347,14 @@ describe("source contracts", () => {
     assert.match(pay, /payment_intent_data\[shipping\]\[address\]\[line1\]/);
   });
 
-  it("I-M07 admin capture is email-gated on the server; I-A15 the browser asks is_admin() and reads only user_id", () => {
+  it("I-M07 admin capture is email-gated on the server; I-A15 the browser asks is_admin() and reads user_id+role", () => {
     // Explicit messages: without one, a failure prints the whole file into public CI logs.
     assert.match(pay, /const ADMIN_EMAIL = '[^'\s]+@[^'\s]+'/, "pay names the founder");
     assert.doesNotMatch(html, /ADMIN_EMAIL/, "I-A15: the browser holds no admin address");
     assert.match(pay, /ctx\.userClaims\?\.email !== ADMIN_EMAIL/, "pay compares the JWT email");
     assert.match(html, /sb\.rpc\("is_admin"\)/);
-    assert.match(html, /sb\.from\("admins"\)\.select\("user_id"\)\.eq\("user_id",S\.user\.id\)\.maybeSingle\(\)/);
+    // Client reads user_id+role (not sensitive data like email/password).
+    assert.match(html, /sb\.from\("admins"\)\.select\("user_id,role"\)\.eq\("user_id",S\.user\.id\)\.maybeSingle\(\)/);
   });
 
   it("new AI meals search TheMealDB by dish name once", () => {
