@@ -1,4 +1,5 @@
 -- APPLIED to prod 28 Oct 2026 ~15:35:50 GMT (execute_sql).
+-- UPDATED for viewer role support: admin_mark_received uses is_admin_owner_aal2() (owner-only write).
 -- Plentry — customer receipt. An order is complete when received_confirmed_at
 -- is set. Paste this file into the Supabase SQL editor, or run it with
 -- execute_sql. Do not move it into supabase/migrations/. This repo has no
@@ -44,6 +45,27 @@
 -- Rollback is commented after COMMIT. It is not part of this run.
 
 begin;
+
+-- Define is_admin_owner_aal2() if not already defined (safe to re-run, idempotent).
+-- admin_mark_received() requires this function (owner role + aal2).
+create or replace function public.is_admin_owner_aal2() returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select (
+    exists (
+      select 1 from public.admins
+      where user_id = auth.uid() and role = 'owner'
+    )
+    or (
+      not exists (select 1 from public.admins)
+      and (auth.jwt()->>'email') = 'noyouchka.bouchard@gmail.com'
+    )
+  )
+  and (auth.jwt()->>'aal') = 'aal2'
+$$;
+
+revoke all on function public.is_admin_owner_aal2() from public, anon, authenticated;
+grant execute on function public.is_admin_owner_aal2() to authenticated;
 
 alter table public.orders add column if not exists delivered_at timestamptz;
 alter table public.orders add column if not exists received_confirmed_at timestamptz;

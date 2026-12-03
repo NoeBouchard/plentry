@@ -30,6 +30,20 @@ create table if not exists public.admins (
   unique (user_id)
 );
 
+-- Add role column for viewer role support (readonly_admin.sql). Safe to re-run.
+-- Default 'owner' so existing rows (the founder) stay owner with identical behaviour.
+do $$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'admins' and column_name = 'role'
+  ) then
+    alter table public.admins add column role text not null default 'owner'
+      check (role in ('owner', 'viewer'));
+    comment on column public.admins.role is 'owner: full write access; viewer: can read Ops/Meals/Ingredients/Inbox but cannot write.';
+  end if;
+end $$;
+
 alter table public.admins enable row level security;
 
 -- Membership without aal, so the client can learn "this user is an admin" before
@@ -80,10 +94,11 @@ revoke all on function public.is_admin_owner_aal2() from public, anon, authentic
 grant execute on function public.is_admin_owner_aal2() to authenticated;
 
 -- Founder row. The insert is as the migration role, not through RLS.
-insert into public.admins (user_id, email)
-select id, email from auth.users
+-- Explicitly set role='owner' (redundant with the default, but clear).
+insert into public.admins (user_id, email, role)
+select id, email, 'owner' from auth.users
 where email = 'noyouchka.bouchard@gmail.com'
-on conflict (user_id) do nothing;
+on conflict (user_id) do update set role='owner';
 
 -- to authenticated: anon never evaluates is_admin_aal2().
 drop policy if exists "admins read admins" on public.admins;

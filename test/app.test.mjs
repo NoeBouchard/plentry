@@ -4175,7 +4175,7 @@ describe("I-A15 the browser asks the server who is admin", () => {
     const { window, document } = await loadApp({
       localState: weekState(),
       session: founder,
-      tables: tables({ __isAdmin: true, admins: [{ id: 1, user_id: "someone-else" }] }),
+      tables: tables({ __isAdmin: true, admins: [{ id: 1, user_id: "someone-else", role: "owner" }] }),
     });
     await settle();
     assert.equal(window.isAdmin(), true);
@@ -4187,7 +4187,7 @@ describe("I-A15 the browser asks the server who is admin", () => {
     const { window, document } = await loadApp({
       localState: weekState(),
       session: customer,
-      tables: tables({ __isAdmin: false, admins: [{ id: 1, user_id: "customer" }] }),
+      tables: tables({ __isAdmin: false, admins: [{ id: 1, user_id: "customer", role: "owner" }] }),
     });
     await settle();
     assert.equal(window.isAdmin(), false);
@@ -4270,7 +4270,7 @@ describe("I-A12 admin meals and ingredients", () => {
         orders: [],
         profiles: [],
         ingredient_prices: [],
-        admins: [{ id: 1, user_id: "other", email: "ops@example.com" }],
+        admins: [{ id: 1, user_id: "other", email: "ops@example.com", role: "owner" }],
       },
       mfa,
     });
@@ -5357,7 +5357,7 @@ describe("I-O19 order receipt", () => {
     assert.equal(window.__sbTables.orders.find((o) => o.id === 39).received_confirmed_at, null);
     S.user = { id: "admin", email: "founder@example.test", name: "Noe" };
     const admins = window.__sbTables.admins;
-    window.__sbTables.admins = [{ user_id: "admin" }];
+    window.__sbTables.admins = [{ user_id: "admin", role: "owner" }];
     await window.checkAdminStatus();
     window.__sbTables.admins = admins;
     await window.renderAdmin();
@@ -5382,7 +5382,7 @@ describe("I-O20 admin completion email", () => {
       tables: { meals: [], profiles: [], ingredient_prices: [], orders },
     });
     window.__plentry.state().user = { id: "admin", email: "ops@example.com", name: "Noe" };
-    window.__sbTables.admins = [{ user_id: "admin" }];
+    window.__sbTables.admins = [{ user_id: "admin", role: "owner" }];
     await window.checkAdminStatus();
     await window.renderAdmin();
     const html = document.getElementById("admin-list").innerHTML;
@@ -5420,7 +5420,7 @@ describe("I-O20 admin completion email", () => {
       tables: { meals: [], profiles: [], ingredient_prices: [], orders },
     });
     window.__plentry.state().user = { id: "admin", email: "ops@example.com", name: "Noe" };
-    window.__sbTables.admins = [{ user_id: "admin" }];
+    window.__sbTables.admins = [{ user_id: "admin", role: "owner" }];
     await window.checkAdminStatus();
     const sb = window.__mockSb;
     const origFrom = sb.from.bind(sb);

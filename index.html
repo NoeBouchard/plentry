@@ -2519,7 +2519,13 @@ async function checkAdminStatus(){
     try{
       const {data,error}=await sb.from("admins").select("role").eq("user_id",S.user.id).maybeSingle();
       adminRole=!error&&data&&data.role?String(data.role):null;
-    }catch(e){adminRole=null;}
+      // Fallback during rollout: if role column missing (PGRST116 'column "role" does not exist'),
+      // treat as owner for UI purposes only. RLS/RPC remain the real enforcement (owner-only).
+      if(error&&error.code==='PGRST116'){adminRole='owner';}
+    }catch(e){
+      // Any error fetching role: treat as owner for UI (rollout safety). RLS enforces the real check.
+      adminRole='owner';
+    }
   }
   return adminStatus;
 }

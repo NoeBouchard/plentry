@@ -18,6 +18,9 @@ const FIXTURE = `
   create or replace function public.is_admin_aal2() returns boolean
     language sql stable
     as $$ select current_setting('plentry.test_admin', true) = '1' $$;
+  create or replace function public.is_admin_owner_aal2() returns boolean
+    language sql stable
+    as $$ select current_setting('plentry.test_admin', true) = '1' $$;
   create table public.orders (
     id bigint generated always as identity primary key,
     user_id uuid,

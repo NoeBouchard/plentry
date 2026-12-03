@@ -830,6 +830,9 @@ const STACK = `
   create or replace function public.is_admin_aal2() returns boolean
     language sql stable
     as $$ select current_setting('plentry.test_admin', true) = '1' $$;
+  create or replace function public.is_admin_owner_aal2() returns boolean
+    language sql stable
+    as $$ select current_setting('plentry.test_admin', true) = '1' $$;
   create schema if not exists net;
   create table public.net_calls (id bigserial primary key, url text, headers jsonb, body jsonb);
   create function net.http_post(url text, body jsonb default '{}'::jsonb, params jsonb default '{}'::jsonb,
