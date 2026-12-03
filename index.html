@@ -2513,15 +2513,16 @@ async function checkAdminStatus(){
       const {data,error}=await sb.from("admins").select("user_id,role").eq("user_id",S.user.id).maybeSingle();
       adminStatus=!error&&!!data;
       adminRole=adminStatus&&data&&data.role?String(data.role):null;
+      // Fallback during rollout: if role column missing or data.role undefined, treat as owner for UI.
+      if(adminStatus&&!adminRole){adminRole='owner';}
     }catch(e){adminStatus=false;adminRole=null;}
   }else{
     // is_admin() said true; fetch the role.
     try{
       const {data,error}=await sb.from("admins").select("role").eq("user_id",S.user.id).maybeSingle();
       adminRole=!error&&data&&data.role?String(data.role):null;
-      // Fallback during rollout: if role column missing (PGRST116 'column "role" does not exist'),
-      // treat as owner for UI purposes only. RLS/RPC remain the real enforcement (owner-only).
-      if(error&&error.code==='PGRST116'){adminRole='owner';}
+      // Fallback during rollout: if role column missing or undefined, treat as owner for UI.
+      if(!adminRole){adminRole='owner';}
     }catch(e){
       // Any error fetching role: treat as owner for UI (rollout safety). RLS enforces the real check.
       adminRole='owner';
