@@ -1055,7 +1055,8 @@ describe("I-O20 order completion email", () => {
     assert.match(orderEmail, /idempotencyKey: `order-complete\/\$\{orderId\}`/);
     assert.match(emailSrc, /'Idempotency-Key': input\.idempotencyKey/);
     assert.match(orderEmail, /body\?\.task === 'test'/);
-    assert.match(orderEmail, /is_admin_aal2/);
+    // Test email path is owner-only write operation
+    assert.match(orderEmail, /is_admin_owner_aal2/);
     assert.match(orderEmail, /claims\?\.aal !== 'aal2'/);
     assert.match(orderEmail, /order_email_test/);
     assert.match(orderEmail, /allow\(/);
