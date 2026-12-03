@@ -335,11 +335,11 @@ describe("Viewer role: SQL file contracts", () => {
   });
 
   it("SQL file documents the INSERT statement for e2e account", () => {
-    assert.match(readonlySql, /insert into public\.admins.*select.*email.*'viewer'.*from auth\.users.*where email='hphy3mzv@mail\.grokbot\.com'/is, "INSERT statement documented");
+    assert.match(readonlySql, /insert into public\.admins.*select.*email.*'viewer'.*from auth\.users.*where email='e2eadmin@getplentry\.com'/is, "INSERT statement documented");
   });
 
   it("SQL file documents the single-line DELETE revert", () => {
-    assert.match(readonlySql, /delete from public\.admins where email='hphy3mzv@mail\.grokbot\.com'/i, "DELETE revert documented");
+    assert.match(readonlySql, /delete from public\.admins where email='e2eadmin@getplentry\.com'/i, "DELETE revert documented");
   });
 
   it("SQL file mentions role check includes both owner and viewer", () => {
