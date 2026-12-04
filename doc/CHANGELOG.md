@@ -7,7 +7,7 @@ Vault history of **functional** product changes. Newest first. Agents append her
 - **What.** `npm run e2e` opens the local app in headless Chrome. A visitor plans a week. The customer secret signs in and does not see admin tabs. The viewer-admin secret signs in with its authenticator code and opens Ops, Meals, Ingredients, and Inbox, with write controls hidden (I-A16).
 - **Not the merge gate.** `npm test` is unchanged. The new script is opt-in and needs Google Chrome plus `PLENTRY_SMOKE_EMAIL`, `PLENTRY_SMOKE_PASSWORD`, `PLENTRY_ADMIN_EMAIL`, `PLENTRY_ADMIN_PASSWORD`, and `PLENTRY_ADMIN_TOTP_SECRET`.
 - **Safety.** No order, Stripe session, or capture. `pay`, `checkout`, `order-email`, and writes to orders, meals, prices, and messages are aborted. The run does not log or screenshot customer data.
-- **Not live.** No static ship, no function deploy, no SQL.
+- **Not live.** No static ship, no function deploy, no SQL. First full run the same day: 3 passing. The logged-out week also passes with no secrets.
 
 ## 2026-11-19 — London pilot landing and `?ref=` invite tracking (static only, not live)
 
