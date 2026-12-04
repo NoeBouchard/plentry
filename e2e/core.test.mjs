@@ -130,19 +130,25 @@ async function openPage() {
       });
     };
     new MutationObserver(scrub).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+    // Block writes in the page. A Playwright route proxy stalled the orders read.
+    window.__e2eNet = { orders: "" };
+    const orig = window.fetch;
+    window.fetch = function (input, init) {
+      const url = typeof input === "string" ? input : (input && input.url) || "";
+      const method = ((init && init.method) || (typeof input === "object" && input && input.method) || "GET").toUpperCase();
+      if (/\/rest\/v1\/orders\b/.test(url)) window.__e2eNet.orders = method;
+      if (/\/functions\/v1\/(pay|checkout|order-email)\b/.test(url) || /stripe\.com/.test(url)) {
+        return Promise.reject(new TypeError("blocked"));
+      }
+      if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+        if (/\/rest\/v1\/(orders|meals|ingredient_prices|order_messages)\b/.test(url)) return Promise.reject(new TypeError("blocked"));
+        if (/\/rpc\/(confirm_order_received|admin_mark_received)\b/.test(url)) return Promise.reject(new TypeError("blocked"));
+      }
+      return orig.apply(this, arguments);
+    };
   });
   const page = await context.newPage();
   page.setDefaultTimeout(40000);
-  // Only the write paths are intercepted. A catch-all route stalls auth.
-  const abort = (route) => route.abort();
-  await page.route(/\/functions\/v1\/(pay|checkout|order-email)\b/, abort);
-  await page.route(/stripe\.com/, abort);
-  await page.route(/\/rest\/v1\/(orders|meals|ingredient_prices|order_messages)\b/, (route) => {
-    const method = route.request().method();
-    if (method === "GET" || method === "HEAD" || method === "OPTIONS") return route.continue();
-    return route.abort();
-  });
-  await page.route(/\/rpc\/(confirm_order_received|admin_mark_received)\b/, abort);
   return { context, page };
 }
 
@@ -294,7 +300,7 @@ test("a customer can sign in, see a basket, and not see Ops", { timeout: 90000 }
   }
 });
 
-test("a viewer admin can open Ops, Meals, Ingredients, and Inbox, and cannot write", { timeout: 120000 }, async () => {
+test("a viewer admin can open Ops, Meals, Ingredients, and Inbox, and cannot write", { timeout: 180000 }, async () => {
   const email = need("PLENTRY_ADMIN_EMAIL");
   const password = need("PLENTRY_ADMIN_PASSWORD");
   const secret = need("PLENTRY_ADMIN_TOTP_SECRET");
@@ -352,7 +358,25 @@ test("a viewer admin can open Ops, Meals, Ingredients, and Inbox, and cannot wri
     check(addIng, "viewer could add an ingredient");
 
     await page.evaluate(() => document.getElementById("nav-admin").click());
-    await until(page, "ops queue did not load", () => document.getElementById("admin-list")?.textContent === "redacted");
+    try {
+      await page.waitForFunction(() => {
+        const el = document.getElementById("admin-list");
+        if (!el) return false;
+        const t = (el.textContent || "").replace(/\s+/g, " ").trim();
+        if (!t || t === "Loading…") return false;
+        if (t !== "redacted") {
+          el.dataset.e2eCharge = String(el.querySelectorAll('[id^="cap-btn-"]').length);
+          el.dataset.e2eStatusOn = String([...el.querySelectorAll(".status-seg")].filter((b) => !b.disabled).length);
+          el.dataset.e2eError = t.startsWith("Could not load") ? "load failed" : "";
+          el.textContent = "redacted";
+          try { delete window.__adminOrders; } catch (e) {}
+        }
+        return el.dataset.e2eError !== undefined;
+      }, null, { timeout: 70000 });
+    } catch {
+      const method = await page.evaluate(() => (window.__e2eNet && window.__e2eNet.orders) || "not sent");
+      throw new Error("ops queue did not load (" + method + ")");
+    }
     const ops = await page.evaluate(() => {
       const el = document.getElementById("admin-list");
       return {
