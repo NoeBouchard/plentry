@@ -2,6 +2,13 @@
 
 Vault history of **functional** product changes. Newest first. Agents append here when staging.
 
+## 2026-12-04 — Browser end-to-end for the core loop
+
+- **What.** `npm run e2e` opens the local app in headless Chrome. A visitor plans a week. The customer secret signs in and does not see admin tabs. The viewer-admin secret signs in with its authenticator code and opens Ops, Meals, Ingredients, and Inbox, with write controls hidden (I-A16).
+- **Not the merge gate.** `npm test` is unchanged. The new script is opt-in and needs Google Chrome plus `PLENTRY_SMOKE_EMAIL`, `PLENTRY_SMOKE_PASSWORD`, `PLENTRY_ADMIN_EMAIL`, `PLENTRY_ADMIN_PASSWORD`, and `PLENTRY_ADMIN_TOTP_SECRET`.
+- **Safety.** No order, Stripe session, or capture. `pay`, `checkout`, `order-email`, and writes to orders, meals, prices, and messages are aborted. The run does not log or screenshot customer data.
+- **Not live.** No static ship, no function deploy, no SQL.
+
 ## 2026-11-19 — London pilot landing and `?ref=` invite tracking (static only, not live)
 
 - **Landing.** A visitor with no account and onboarding not finished sees the landing first. Before this, boot went straight to **Choose your shop** and the landing was never shown. A signed-in visitor still goes to onboarding or the app.

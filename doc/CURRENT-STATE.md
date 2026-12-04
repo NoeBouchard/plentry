@@ -1,6 +1,6 @@
 # Current state
 
-Updated: **19 Nov 2026**. If you ship behaviour, change this file in the same change.
+Updated: **4 Dec 2026**. If you ship behaviour, change this file in the same change.
 
 **Agents:** start at [REQUIREMENTS.md](REQUIREMENTS.md), [INVARIANTS.md](INVARIANTS.md), [FLOWS.md](FLOWS.md). Do not restructure the SPA.
 
@@ -69,6 +69,8 @@ Live: https://getplentry.com (static on Vercel). `www.getplentry.com` and `plent
 | supabase-js | 2.116.0 vendored | `/vendor/supabase-js-2.116.0.js`; sha384 pinned in `contracts.test.mjs` |
 
 ## Tests
+
+`npm run e2e` (4 Dec 2026) is the opt-in browser check: plan a week logged out, sign in as the customer, and sign in as the viewer admin through the 6-digit code. It is not part of `npm test` or the GitHub Actions **test** job. It needs Chrome and the five `PLENTRY_SMOKE_*` / `PLENTRY_ADMIN_*` secrets. It aborts pay, checkout, and order/meal/price writes, and it does not log customer data. See [TESTING.md](TESTING.md).
 
 GitHub Actions job **claude-review** (`.github/workflows/claude-review.yml`) authenticates with the `ANTHROPIC_API_KEY` repository secret (PR #19, squash `1599a417fc564fe5368fad53c96da77eeab2cd5f`, CI and docs only; that merge still auto-redeployed all edge functions, code identical to that commit). It runs on `--model opus`, with `--fallback-model sonnet`, `--max-turns 100`, and `allowed_bots: cursor` (that bot only). Before the diff it reads AGENTS.md, `doc/ARCHITECTURE.md`, `doc/INVARIANTS.md`, `doc/CURRENT-STATE.md`, `doc/REQUIREMENTS.md`, all of `index.html`, every file under `supabase/functions/`, every SQL file under `supabase/`, and the tests. It judges the change against every feature it could affect. It checks the ×1.30 hold, the 5% fee, capture, the shared basket block, RLS and admin rules, XSS, and doc/test drift, then fails unless the structured verdict is `APPROVE`. It runs only when the `claude-review` label is added (`pull_request` types `labeled`, and the job runs only when that label name matches). It reviews that pull request's current head once and does not run on open or on each push. It is not a required check. The plan is to run it once as a full check after onboarding, cupboard pictures, and Modify are done. See [Claude review gate](RUNBOOK.md#claude-review-gate). The job cannot review a pull request that changes that workflow file. **test** (`npm test`) is unchanged.
 
