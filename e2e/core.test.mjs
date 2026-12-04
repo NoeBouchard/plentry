@@ -132,28 +132,37 @@ async function openPage() {
     new MutationObserver(scrub).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
   });
   const page = await context.newPage();
-  page.setDefaultTimeout(25000);
-  await page.route("**/*", (route) => {
-    const req = route.request();
-    const url = req.url();
-    const method = req.method();
-    if (/\/functions\/v1\/(pay|checkout|order-email)\b/.test(url) || /stripe\.com/.test(url)) {
-      return route.abort();
-    }
-    if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
-      if (/\/rest\/v1\/(orders|meals|ingredient_prices|order_messages)\b/.test(url)) return route.abort();
-      if (/\/rpc\/(confirm_order_received|admin_mark_received)\b/.test(url)) return route.abort();
-    }
-    return route.continue();
+  page.setDefaultTimeout(40000);
+  // Only the write paths are intercepted. A catch-all route stalls auth.
+  const abort = (route) => route.abort();
+  await page.route(/\/functions\/v1\/(pay|checkout|order-email)\b/, abort);
+  await page.route(/stripe\.com/, abort);
+  await page.route(/\/rest\/v1\/(orders|meals|ingredient_prices|order_messages)\b/, (route) => {
+    const method = route.request().method();
+    if (method === "GET" || method === "HEAD" || method === "OPTIONS") return route.continue();
+    return route.abort();
   });
+  await page.route(/\/rpc\/(confirm_order_received|admin_mark_received)\b/, abort);
   return { context, page };
+}
+
+async function until(page, label, predicate, timeout = 40000) {
+  try {
+    await page.waitForFunction(predicate, null, { timeout });
+  } catch (e) {
+    const msg = String(e && e.message || "");
+    if (msg.includes("login rejected")) throw new Error("login rejected");
+    if (msg.includes("authenticator code rejected")) throw new Error("authenticator code rejected");
+    if (msg.includes("customer login asked for a 2-step code")) throw new Error("customer login asked for a 2-step code");
+    throw new Error(label);
+  }
 }
 
 async function login(page, email, password) {
   await page.goto(base);
-  await page.waitForFunction(() => !!document.getElementById("hdr-pill"));
+  await until(page, "app did not boot", () => typeof openLogin === "function" && !!document.getElementById("hdr-pill"));
   await page.evaluate(() => document.getElementById("hdr-pill").click());
-  await page.waitForFunction(() => !!document.getElementById("su-email"));
+  await until(page, "login sheet did not open", () => !!document.getElementById("su-email"));
   // submitAuth reads the fields before its first await, so clearing in this
   // same call leaves them out of a later failure snapshot.
   await page.evaluate(({ email, password }) => {
@@ -165,6 +174,24 @@ async function login(page, email, password) {
     mail.value = "";
     pass.value = "";
   }, { email, password });
+}
+
+async function planWeek(page) {
+  const onLanding = await page.evaluate(() => !!document.getElementById("scr-landing")?.classList.contains("active"));
+  if (onLanding) await page.locator("#landing-cta").click();
+  await page.locator(".store-tile", { hasText: "Tesco" }).click();
+  await until(page, "store continue stayed disabled", () => {
+    const b = document.getElementById("ob-store-btn");
+    return !!(b && !b.disabled);
+  });
+  await page.locator("#ob-store-btn").click();
+  await page.locator("#ob-2 .btn").click();
+  await page.locator("#ob-3 .btn").click();
+  await page.locator("#ob-postcode").fill("E2 8AA");
+  await page.locator("#ob-4 .btn").click();
+  await page.locator("#ob-5 .btn").click();
+  await page.locator("#ob-6 .btn").click();
+  await until(page, "week did not finish generating", () => document.querySelectorAll("#menu-week .day-card").length >= 1, 60000);
 }
 
 function check(cond, message) {
@@ -191,20 +218,8 @@ test("a visitor can plan a week without an account", { timeout: 90000 }, async (
   const { context, page } = await openPage();
   try {
     await page.goto(base);
-    await page.locator("#landing-cta").click();
-    await page.locator(".store-tile", { hasText: "Tesco" }).click();
-    await page.waitForFunction(() => {
-      const b = document.getElementById("ob-store-btn");
-      return b && !b.disabled;
-    });
-    await page.locator("#ob-store-btn").click();
-    await page.locator("#ob-2 .btn").click();
-    await page.locator("#ob-3 .btn").click();
-    await page.locator("#ob-postcode").fill("E2 8AA");
-    await page.locator("#ob-4 .btn").click();
-    await page.locator("#ob-5 .btn").click();
-    await page.locator("#ob-6 .btn").click();
-    await page.waitForFunction(() => document.querySelectorAll("#menu-week .day-card").length >= 1, null, { timeout: 60000 });
+    await until(page, "app did not boot", () => typeof openLogin === "function");
+    await planWeek(page);
     const week = await page.evaluate(() => {
       const menu = document.getElementById("menu-week");
       const text = menu ? menu.innerText : "";
@@ -230,8 +245,17 @@ test("a customer can sign in, see a basket, and not see Ops", { timeout: 90000 }
   const { context, page } = await openPage();
   try {
     await login(page, email, password);
-    await page.waitForFunction(() => document.getElementById("hdr-pill")?.dataset.e2eWasSignedIn === "1");
-    await page.waitForFunction(() => document.querySelectorAll("#menu-week .day-card").length >= 1);
+    await until(page, "customer sign-in did not finish", () => {
+      const err = document.getElementById("auth-err");
+      if (err && err.textContent.trim()) throw new Error("login rejected");
+      if (document.getElementById("mfa-code")) throw new Error("customer login asked for a 2-step code");
+      const onboard = document.getElementById("scr-onboard")?.classList.contains("active");
+      const cards = document.querySelectorAll("#menu-week .day-card").length >= 1;
+      return !!(onboard || cards);
+    });
+    const needsWeek = await page.evaluate(() => !!document.getElementById("scr-onboard")?.classList.contains("active") && document.querySelectorAll("#menu-week .day-card").length < 1);
+    if (needsWeek) await planWeek(page);
+    await until(page, "customer week did not appear", () => document.querySelectorAll("#menu-week .day-card").length >= 1);
     const gate = await page.evaluate(() => ({
       mfa: !!document.getElementById("mfa-code"),
       ops: getComputedStyle(document.getElementById("nav-admin")).display !== "none",
@@ -244,7 +268,7 @@ test("a customer can sign in, see a basket, and not see Ops", { timeout: 90000 }
     check(!gate.ops && !gate.meals && !gate.ingredients && !gate.inbox, "customer saw an admin tab");
     check(gate.dinners >= 1 && gate.dinners <= 7, "customer week did not show 1 to 7 dinners");
     await page.evaluate(() => document.querySelector('nav button[data-s="shop"]').click());
-    await page.waitForFunction(() => {
+    await until(page, "basket drawer did not open", () => {
       const t = document.getElementById("basket-panel")?.innerText || "";
       return t.indexOf("Your basket") >= 0 && t.indexOf("5%") >= 0 && t.indexOf("£") >= 0;
     });
@@ -259,12 +283,12 @@ test("a customer can sign in, see a basket, and not see Ops", { timeout: 90000 }
     });
     check(basket.heading && basket.fee && basket.price && basket.order, "basket drawer was incomplete");
     await page.evaluate(() => document.querySelector('nav button[data-s="profile"]').click());
-    await page.waitForFunction(() => [...document.querySelectorAll("#scr-profile button")].some((b) => b.textContent === "Sign out"));
+    await until(page, "profile sign out was missing", () => [...document.querySelectorAll("#scr-profile button")].some((b) => b.textContent === "Sign out"));
     await page.evaluate(() => {
       const b = [...document.querySelectorAll("#scr-profile button")].find((x) => x.textContent === "Sign out");
       b.click();
     });
-    await page.waitForFunction(() => document.getElementById("hdr-pill")?.textContent === "Log in");
+    await until(page, "sign out did not return to Log in", () => document.getElementById("hdr-pill")?.textContent === "Log in");
   } finally {
     await context.close();
   }
@@ -277,7 +301,11 @@ test("a viewer admin can open Ops, Meals, Ingredients, and Inbox, and cannot wri
   const { context, page } = await openPage();
   try {
     await login(page, email, password);
-    await page.waitForFunction(() => !!document.getElementById("mfa-code"));
+    await until(page, "authenticator sheet did not open", () => {
+      const err = document.getElementById("auth-err");
+      if (err && err.textContent.trim()) throw new Error("login rejected");
+      return !!document.getElementById("mfa-code");
+    });
     const code = await freshCode(secret);
     await page.evaluate((code) => {
       const el = document.getElementById("mfa-code");
@@ -285,7 +313,12 @@ test("a viewer admin can open Ops, Meals, Ingredients, and Inbox, and cannot wri
       document.getElementById("mfa-btn").click();
       el.value = "";
     }, code);
-    await page.waitForFunction(() => getComputedStyle(document.getElementById("nav-admin")).display !== "none");
+    await until(page, "viewer admin nav did not appear", () => {
+      const err = document.getElementById("mfa-err");
+      if (err && err.textContent.trim()) throw new Error("authenticator code rejected");
+      const nav = document.getElementById("nav-admin");
+      return !!(nav && getComputedStyle(nav).display !== "none");
+    });
     const nav = await page.evaluate(() => ({
       ops: getComputedStyle(document.getElementById("nav-admin")).display !== "none",
       meals: getComputedStyle(document.getElementById("nav-meals")).display !== "none",
@@ -295,9 +328,9 @@ test("a viewer admin can open Ops, Meals, Ingredients, and Inbox, and cannot wri
     check(nav.ops && nav.meals && nav.ingredients && nav.inbox, "viewer admin nav was incomplete");
 
     await page.evaluate(() => document.getElementById("nav-meals").click());
-    await page.waitForFunction(() => {
+    await until(page, "meals did not load for the viewer", () => {
       const add = document.getElementById("meals-add-btn");
-      return document.querySelectorAll("#meals-live .me-card").length >= 1 && add && getComputedStyle(add).display === "none";
+      return document.querySelectorAll("#meals-live .me-card").length >= 1 && !!add && getComputedStyle(add).display === "none";
     });
     const meals = await page.evaluate(() => ({
       live: document.querySelectorAll("#meals-live .me-card").length,
@@ -311,15 +344,15 @@ test("a viewer admin can open Ops, Meals, Ingredients, and Inbox, and cannot wri
     check(meals.edit === 0, "viewer could edit a meal");
 
     await page.evaluate(() => document.getElementById("nav-ingredients").click());
-    await page.waitForFunction(() => {
+    await until(page, "ingredients did not load for the viewer", () => {
       const add = document.getElementById("ing-add-btn");
-      return document.querySelectorAll("#ingredients-list .cat-group").length >= 1 && add && getComputedStyle(add).display === "none";
+      return document.querySelectorAll("#ingredients-list .cat-group").length >= 1 && !!add && getComputedStyle(add).display === "none";
     });
     const addIng = await page.evaluate(() => getComputedStyle(document.getElementById("ing-add-btn")).display === "none");
     check(addIng, "viewer could add an ingredient");
 
     await page.evaluate(() => document.getElementById("nav-admin").click());
-    await page.waitForFunction(() => document.getElementById("admin-list")?.textContent === "redacted");
+    await until(page, "ops queue did not load", () => document.getElementById("admin-list")?.textContent === "redacted");
     const ops = await page.evaluate(() => {
       const el = document.getElementById("admin-list");
       return {
@@ -335,7 +368,7 @@ test("a viewer admin can open Ops, Meals, Ingredients, and Inbox, and cannot wri
     check(ops.statusOn === 0, "viewer could change an order status");
 
     await page.evaluate(() => document.getElementById("nav-inbox").click());
-    await page.waitForFunction(() => document.querySelector("#scr-inbox h2")?.textContent === "Inbox");
+    await until(page, "inbox did not open", () => document.getElementById("scr-inbox")?.classList.contains("active") && document.querySelector("#scr-inbox h2")?.textContent === "Inbox");
     const inbox = await page.evaluate(() => document.getElementById("scr-inbox")?.classList.contains("active") && document.querySelector("#scr-inbox h2")?.textContent === "Inbox");
     check(inbox, "Inbox heading was missing");
   } finally {

@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "test": "node --experimental-strip-types --test test/app.test.mjs test/contracts.test.mjs test/edge.test.mjs test/meals-followups.test.mjs test/capture-split.test.mjs test/order-received.test.mjs test/step-placeholders.test.mjs test/order-email.test.mjs test/admin-gate.test.mjs test/admin-gate-viewer.test.mjs test/viewer-role-scan.test.mjs",
-    "e2e": "node --test e2e/core.test.mjs"
+    "e2e": "node --test --test-concurrency=1 e2e/core.test.mjs"
   },
   "repository": {
     "type": "git",
