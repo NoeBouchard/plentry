@@ -49,6 +49,24 @@ App globals under test: function declarations on `window` (`gbp`, `renderMenu`, 
 3. Edge-function logic you want to unit test goes in `supabase/functions/_shared/*.ts` with **no** `npm:` imports, then import it from `test/edge.test.mjs`. Files that import `npm:@supabase/server` can only be source-contracted.
 4. Do not call live Anthropic, Stripe, or Pepesto in `npm test`.
 
+## End-to-end (opt-in, not the merge gate)
+
+```bash
+npm run e2e
+```
+
+What the three browser checks do, how the harness works, and the run log live in [E2E.md](E2E.md). Read that file before extending the suite. The suite appends a redacted row there on every run.
+
+Drives the local `index.html` in headless Chrome against the hosted catalog and auth. Google Chrome must be on `PATH`. Signed-in checks need `PLENTRY_SMOKE_EMAIL`, `PLENTRY_SMOKE_PASSWORD`, `PLENTRY_ADMIN_EMAIL`, `PLENTRY_ADMIN_PASSWORD`, and `PLENTRY_ADMIN_TOTP_SECRET`. The admin secret is the viewer role (I-A16), and the TOTP value is the base32 setup key. `npm test` does not run this file, so a pull request stays green without those secrets.
+
+What it checks:
+
+- A visitor with no account plans a Tesco week (postcode `E2 8AA`, 5 dinners) and sees dinners, a basket total, and the 5% line. Ops stays hidden.
+- The customer signs in, sees a week and a basket, and does not see Ops, Meals, Ingredients, or Inbox.
+- The viewer signs in, enters the 6-digit code, and can open Ops, Meals, Ingredients, and Inbox. Add meal, Verify, Add ingredient, Charge, and status changes stay unavailable.
+
+It does not place an order, open Stripe, or capture. Requests to `pay`, `checkout`, `order-email`, Stripe, and writes to `orders`, `meals`, `ingredient_prices`, and `order_messages` are aborted. Order, inbox, and profile text is cleared in the page before an assertion can fail. Do not add screenshots, traces, or logs of those screens. See [E2E testing privacy](INVARIANTS.md#e2e-testing-privacy).
+
 ## Manual CSP smoke (before a static deploy that touches `vercel.json` or adds an origin)
 
 Serve `plentry/` locally with the `vercel.json` headers applied (any tiny static server that copies the `headers` rules), open it in a browser, register `document.addEventListener('securitypolicyviolation', …)`, then boot the app, load a week (Supabase REST), a meal photo, and the MFA QR (`data:` SVG). Expect zero violations. Done 17 Sep 2026 for the current policy.
