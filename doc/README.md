@@ -38,6 +38,7 @@ Live: https://getplentry.com · Admin: the founder · Last ship: **5 Oct 2026** 
 | [AGENT-PLAYBOOK.md](AGENT-PLAYBOOK.md) | Harness, tests, vault updates, deploy |
 | [ENGINEERING.md](ENGINEERING.md) | Branch → PR → CI → Bugbot/security → merge → founder deploy |
 | [TESTING.md](TESTING.md) | `cd plentry && npm test` (CI = merge gate; local = production gate) |
+| [E2E.md](E2E.md) | Browser suite: what it checks, how it runs, redacted run log |
 | [RUNBOOK.md](RUNBOOK.md) | Deploy, secrets, Ops, Stripe float |
 | [SECURITY.md](SECURITY.md) | Threat model and closed findings |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the pieces fit |

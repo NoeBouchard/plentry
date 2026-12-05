@@ -2,6 +2,12 @@
 
 Vault history of **functional** product changes. Newest first. Agents append here when staging.
 
+## 2026-12-05 — Browser e2e guide and run log
+
+- **What.** [E2E.md](E2E.md) is the file agents read before changing a core screen. It describes the three checks, how the harness runs, and an append-only log of each `npm run e2e` result (`pass`, `fail`, or `blocked`).
+- **Why.** The next feature change can extend the same suite and see whether a previous run crashed, without reading the test source or a customer screen.
+- **Not live.** No static ship, no function deploy, no SQL. The log stores no customer data.
+
 ## 2026-12-04 — Browser end-to-end for the core loop
 
 - **What.** `npm run e2e` opens the local app in headless Chrome. A visitor plans a week. The customer secret signs in and does not see admin tabs. The viewer-admin secret signs in with its authenticator code and opens Ops, Meals, Ingredients, and Inbox, with write controls hidden (I-A16).

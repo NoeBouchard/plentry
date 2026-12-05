@@ -33,6 +33,8 @@ That is the automated gate. It loads `index.html` in jsdom with a fake Supabase 
 
 If you change behaviour the tests encode, **update the tests in the same change**. If tests fail, you are not done.
 
+A change to landing, onboarding, the week, the basket, login, Profile, Meals, Ingredients, Ops, or Inbox also updates [E2E.md](E2E.md) and `e2e/core.test.mjs`. Run `npm run e2e` on a machine that has the five `PLENTRY_*` secrets, then commit the new run-log rows. `npm test` does not run that file. A `blocked` row means a secret was missing. A `fail` row is a crash or a broken step. Do not put customer data in the log.
+
 Do not “fix” tests by deleting assertions to get a green run.
 
 New money/order/XSS behaviour needs a new or extended test **named with the invariant ID** (`I-M04`…). Every automated invariant in [INVARIANTS.md](INVARIANTS.md) already has a test; do not delete them.

@@ -55,6 +55,8 @@ App globals under test: function declarations on `window` (`gbp`, `renderMenu`, 
 npm run e2e
 ```
 
+What the three browser checks do, how the harness works, and the run log live in [E2E.md](E2E.md). Read that file before extending the suite. The suite appends a redacted row there on every run.
+
 Drives the local `index.html` in headless Chrome against the hosted catalog and auth. Google Chrome must be on `PATH`. Signed-in checks need `PLENTRY_SMOKE_EMAIL`, `PLENTRY_SMOKE_PASSWORD`, `PLENTRY_ADMIN_EMAIL`, `PLENTRY_ADMIN_PASSWORD`, and `PLENTRY_ADMIN_TOTP_SECRET`. The admin secret is the viewer role (I-A16), and the TOTP value is the base32 setup key. `npm test` does not run this file, so a pull request stays green without those secrets.
 
 What it checks:

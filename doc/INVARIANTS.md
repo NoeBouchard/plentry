@@ -115,4 +115,4 @@ Coverage: **covered** = `npm test` already guards it. **ops** = founder/manual (
 
 ## E2E testing privacy
 
-Viewer admin role (I-A16) can read ALL customer data: names, addresses, phone numbers, order items, totals. E2e tests using this account **must never log or screenshot customer data**. Assert only control visibility (buttons present/absent, status values), never customer PII. No traces, videos, or screenshots of Ops order lists. Credentials only as box/CI secrets.
+Viewer admin role (I-A16) can read ALL customer data: names, addresses, phone numbers, order items, totals. E2e tests using this account **must never log or screenshot customer data**. Assert only control visibility (buttons present/absent, status values), never customer PII. No traces, videos, or screenshots of Ops order lists. Credentials only as box/CI secrets. The only committed log is the redacted run table in [E2E.md](E2E.md): test name, pass / fail / blocked, duration, and a short step label.

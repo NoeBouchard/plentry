@@ -11,8 +11,10 @@
 // file never screenshots or logs customer data.
 
 import assert from "node:assert/strict";
+import { execSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
+import { readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { test, before, after } from "node:test";
@@ -32,6 +34,57 @@ const TYPES = {
 let server;
 let base;
 let browser;
+const runs = [];
+let logWritten = false;
+
+function safeNote(err) {
+  let msg = String(err && err.message || err || "failed").split("\n")[0].replace(/\s+/g, " ").trim();
+  if (msg.startsWith("Missing PLENTRY_")) return msg.split(".")[0].slice(0, 80);
+  msg = msg.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted]");
+  msg = msg.replace(/\b\d{6}\b/g, "[code]");
+  msg = msg.replace(/Bearer\s+\S+/gi, "[redacted]");
+  msg = msg.replace(/\|/g, "/");
+  if (msg.includes("@")) return "failed";
+  return (msg || "failed").slice(0, 160);
+}
+
+function stampGmt() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+
+function writeRunLog() {
+  if (logWritten || !runs.length) return;
+  logWritten = true;
+  try {
+    const file = join(ROOT, "doc", "E2E.md");
+    const mark = "<!-- e2e-log:append-above -->";
+    const text = readFileSync(file, "utf8");
+    if (!text.includes(mark)) return;
+    let sha = "unknown";
+    try { sha = execSync("git rev-parse --short HEAD", { cwd: ROOT, encoding: "utf8" }).trim(); } catch (e) {}
+    const when = stampGmt();
+    const lines = runs.map((r) => `| ${when} | ${sha} | ${r.name.replace(/\|/g, "/")} | ${r.result} | ${r.ms} | ${r.note} |`).join("\n");
+    writeFileSync(file, text.replace(mark, `${lines}\n${mark}`));
+  } catch (e) {}
+}
+
+function track(name, options, fn) {
+  test(name, options, async () => {
+    const start = Date.now();
+    try {
+      await fn();
+      runs.push({ name, result: "pass", ms: Date.now() - start, note: "" });
+    } catch (err) {
+      const note = safeNote(err);
+      runs.push({ name, result: note.startsWith("Missing PLENTRY_") ? "blocked" : "fail", ms: Date.now() - start, note });
+      throw err;
+    }
+  });
+}
+
+process.on("exit", writeRunLog);
 
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -218,9 +271,10 @@ before(async () => {
 after(async () => {
   if (browser) await browser.close();
   if (server) await new Promise((resolve) => server.close(resolve));
+  writeRunLog();
 });
 
-test("a visitor can plan a week without an account", { timeout: 90000 }, async () => {
+track("a visitor can plan a week without an account", { timeout: 90000 }, async () => {
   const { context, page } = await openPage();
   try {
     await page.goto(base);
@@ -245,7 +299,7 @@ test("a visitor can plan a week without an account", { timeout: 90000 }, async (
   }
 });
 
-test("a customer can sign in, see a basket, and not see Ops", { timeout: 90000 }, async () => {
+track("a customer can sign in, see a basket, and not see Ops", { timeout: 90000 }, async () => {
   const email = need("PLENTRY_SMOKE_EMAIL");
   const password = need("PLENTRY_SMOKE_PASSWORD");
   const { context, page } = await openPage();
@@ -300,7 +354,7 @@ test("a customer can sign in, see a basket, and not see Ops", { timeout: 90000 }
   }
 });
 
-test("a viewer admin can open Ops, Meals, Ingredients, and Inbox, and cannot write", { timeout: 180000 }, async () => {
+track("a viewer admin can open Ops, Meals, Ingredients, and Inbox, and cannot write", { timeout: 180000 }, async () => {
   const email = need("PLENTRY_ADMIN_EMAIL");
   const password = need("PLENTRY_ADMIN_PASSWORD");
   const secret = need("PLENTRY_ADMIN_TOTP_SECRET");
